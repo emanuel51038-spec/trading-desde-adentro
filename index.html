@@ -4706,16 +4706,21 @@
      Estado en vivo de las cuentas, enviado por el add-on de NT8 (tabla cuentas_estado)
   ══════════════════════ */
   let _cuentasTimer = null;
+  let _cuentaEditando = null; // id de la cuenta con el formulario de objetivo abierto
   const CUENTAS_VIVO_SEG = 120; // más de 2 min sin datos = sin conexión
 
   function detenerRefrescoCuentas() {
     if (_cuentasTimer) { clearInterval(_cuentasTimer); _cuentasTimer = null; }
+    _cuentaEditando = null;
   }
 
   async function cargarCuentas(silencioso) {
     const cont = document.getElementById('cuentasContainer');
     if (!cont || !sesiónActual) return;
+    // No pisar el formulario mientras la persona lo está completando
+    if (silencioso && _cuentaEditando) return;
     if (!silencioso) {
+      _cuentaEditando = null;
       cont.innerHTML = '<div style="text-align:center;padding:40px;color:var(--gris)"><span class="spinner"></span> Cargando cuentas...</div>';
     }
     const r = await sbFetch('/rest/v1/cuentas_estado?select=*&user_id=eq.' + sesiónActual.user.id + '&order=cuenta.asc', {}, sesiónActual.access_token);
@@ -4723,6 +4728,7 @@
       if (!silencioso) cont.innerHTML = '<div style="text-align:center;padding:40px;color:#E57373">No se pudieron cargar las cuentas. Probá de nuevo en unos segundos.</div>';
       return;
     }
+    if (silencioso && _cuentaEditando) return;
     renderCuentas(cont, Array.isArray(r.data) ? r.data : []);
     if (!_cuentasTimer) {
       _cuentasTimer = setInterval(() => {
@@ -4753,6 +4759,79 @@
     if (s < 3600) return 'hace ' + Math.floor(s / 60) + ' min';
     if (s < 86400) return 'hace ' + Math.floor(s / 3600) + ' h';
     return 'hace ' + Math.floor(s / 86400) + ' d';
+  }
+
+  // Barra de progreso hacia el objetivo de ganancia (solo si hay objetivo configurado)
+  function cuentasBarraObjetivo(c) {
+    const obj = Number(c.objetivo_ganancia);
+    if (c.objetivo_ganancia === null || c.objetivo_ganancia === undefined || !isFinite(obj) || obj <= 0) return '';
+    const base = Number(c.saldo_inicial);
+    if (c.saldo_inicial === null || c.saldo_inicial === undefined || !isFinite(base)) {
+      return `<div style="margin-top:12px;font-size:11px;color:var(--gris)">Objetivo de ganancia: ${cuentasMonto(obj)} · cargá el saldo inicial (⚙) para ver el progreso.</div>`;
+    }
+    const ganancia = (Number(c.balance) || 0) - base;
+    const pctReal = ganancia / obj * 100;
+    const pct = Math.max(0, Math.min(100, pctReal));
+    const alcanzado = pctReal >= 100;
+    const color = alcanzado ? '#FFD700' : 'var(--verde)';
+    const texto = alcanzado
+      ? '¡Objetivo alcanzado! ' + cuentasMonto(ganancia, true) + ' de ' + cuentasMonto(obj)
+      : cuentasMonto(ganancia, true) + ' de ' + cuentasMonto(obj) + ' · ' + Math.round(pctReal) + '%';
+    return `
+      <div style="margin-top:12px">
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--gris);margin-bottom:5px">
+          <span>Objetivo de ganancia</span>
+          <span style="color:${ganancia < 0 ? '#E57373' : (alcanzado ? '#FFD700' : 'var(--gris)')}">${texto}</span>
+        </div>
+        <div style="height:8px;background:#0D0D0D;border:1px solid var(--negro-border);border-radius:6px;overflow:hidden">
+          <div style="height:100%;width:${pct}%;background:${color}"></div>
+        </div>
+      </div>`;
+  }
+
+  function abrirConfigCuenta(id) {
+    document.querySelectorAll('[id^="cuentaCfg_"]').forEach(d => { d.style.display = 'none'; });
+    const box = document.getElementById('cuentaCfg_' + id);
+    if (!box) return;
+    box.style.display = 'block';
+    _cuentaEditando = id;
+  }
+
+  function cerrarConfigCuenta(id) {
+    const box = document.getElementById('cuentaCfg_' + id);
+    if (box) box.style.display = 'none';
+    _cuentaEditando = null;
+  }
+
+  async function guardarConfigCuenta(id) {
+    const msg = document.getElementById('cuentaCfgMsg_' + id);
+    const leer = (elId) => {
+      const t = String(document.getElementById(elId).value || '').trim().replace(',', '.');
+      if (t === '') return null;
+      const n = Number(t);
+      return (isFinite(n) && n >= 0) ? n : NaN;
+    };
+    const saldo = leer('cfgSaldo_' + id);
+    const obj   = leer('cfgObj_' + id);
+    if (Number.isNaN(saldo) || Number.isNaN(obj)) { msg.textContent = 'Ingresá números válidos (sin signo negativo).'; return; }
+    if (obj !== null && obj > 0 && saldo === null) { msg.textContent = 'Para ver el progreso, cargá también el saldo inicial.'; return; }
+    msg.textContent = 'Guardando...';
+    const r = await sbFetch('/rest/v1/cuentas_estado?id=eq.' + encodeURIComponent(id), {
+      method: 'PATCH',
+      headers: { 'Prefer': 'return=minimal' },
+      body: JSON.stringify({ saldo_inicial: saldo, objetivo_ganancia: obj })
+    }, sesiónActual.access_token);
+    if (!r.ok) { msg.textContent = 'No se pudo guardar. Probá de nuevo.'; return; }
+    _cuentaEditando = null;
+    cargarCuentas(true);
+  }
+
+  async function quitarCuenta(id, nombre) {
+    if (!confirm('¿Quitar la cuenta ' + nombre + ' del monitor? Si vuelve a monitorearse desde NinjaTrader, reaparece sola.')) return;
+    const r = await sbFetch('/rest/v1/cuentas_estado?id=eq.' + encodeURIComponent(id), { method: 'DELETE' }, sesiónActual.access_token);
+    if (!r.ok) { alert('No se pudo quitar la cuenta. Probá de nuevo.'); return; }
+    _cuentaEditando = null;
+    cargarCuentas(true);
   }
 
   function renderCuentas(cont, cuentas) {
@@ -4797,23 +4876,50 @@
         <span style="font-weight:600;color:${color || 'var(--blanco)'}">${valor}</span>
       </div>`;
 
+    const inputEstilo = "width:100%;background:#0D0D0D;border:1px solid #1E1E1E;color:var(--blanco);padding:7px 12px;border-radius:8px;font-size:13px;font-family:'DM Sans',sans-serif;box-sizing:border-box";
+    const btnChico = "background:transparent;color:var(--gris);border:1px solid var(--negro-border);padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px";
+
     const tarjetas = info.map(({ c, edad, vivo }) => {
+      const id = esc(c.id);
       const colorPunto = vivo ? 'var(--verde)' : '#E57373';
       const estado = vivo ? 'En vivo' : 'Sin conexión';
       const dd = Number(c.drawdown_max);
+      const valSaldo = (c.saldo_inicial === null || c.saldo_inicial === undefined) ? '' : Number(c.saldo_inicial);
+      const valObj   = (c.objetivo_ganancia === null || c.objetivo_ganancia === undefined) ? '' : Number(c.objetivo_ganancia);
       return `
-        <div style="background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:18px 20px;${vivo ? '' : 'opacity:.7'}">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-            <span style="width:9px;height:9px;border-radius:50%;background:${colorPunto};display:inline-block;flex:0 0 auto"></span>
-            <span style="font-weight:700;font-size:15px;word-break:break-all">${esc(c.cuenta)}</span>
+        <div style="background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:18px 20px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;${vivo ? '' : 'opacity:.7'}">
+              <span style="width:9px;height:9px;border-radius:50%;background:${colorPunto};display:inline-block;flex:0 0 auto"></span>
+              <span style="font-weight:700;font-size:15px;word-break:break-all">${esc(c.cuenta)}</span>
+            </div>
+            <div style="display:flex;gap:6px;flex:0 0 auto">
+              <button title="Objetivo de ganancia" onclick="abrirConfigCuenta('${id}')" style="${btnChico}">⚙</button>
+              ${vivo ? '' : `<button onclick="quitarCuenta('${id}', '${esc(c.cuenta).replace(/['"]/g, '')}')" style="${btnChico};color:#E57373">Quitar</button>`}
+            </div>
           </div>
-          <div style="font-size:11px;color:#666;margin-bottom:12px">${estado} · ${cuentasHace(edad)}${c.conexion ? ' · ' + esc(c.conexion) : ''}</div>
-          <div style="font-family:'Bebas Neue',sans-serif;font-size:30px;letter-spacing:1px;margin-bottom:8px">${cuentasMonto(c.balance)}</div>
-          ${fila('P&L realizado', cuentasMonto(c.pnl_realizado, true), cuentasColor(c.pnl_realizado))}
-          ${fila('P&L abierto', cuentasMonto(c.pnl_abierto, true), cuentasColor(c.pnl_abierto))}
-          ${fila('Liquidación neta', cuentasMonto(c.liquidacion_neta))}
-          ${fila('Drawdown máx.', (c.drawdown_max === null || c.drawdown_max === undefined || !isFinite(dd) || dd === 0) ? '—' : cuentasMonto(dd))}
-          ${fila('Posición', c.posicion_abierta ? 'Abierta' : 'Sin posición', c.posicion_abierta ? '#FFD700' : 'var(--gris)')}
+          <div style="${vivo ? '' : 'opacity:.7'}">
+            <div style="font-size:11px;color:#666;margin-bottom:12px">${estado} · ${cuentasHace(edad)}${c.conexion ? ' · ' + esc(c.conexion) : ''}</div>
+            <div style="font-family:'Bebas Neue',sans-serif;font-size:30px;letter-spacing:1px;margin-bottom:8px">${cuentasMonto(c.balance)}</div>
+            ${fila('P&L realizado', cuentasMonto(c.pnl_realizado, true), cuentasColor(c.pnl_realizado))}
+            ${fila('P&L abierto', cuentasMonto(c.pnl_abierto, true), cuentasColor(c.pnl_abierto))}
+            ${fila('Liquidación neta', cuentasMonto(c.liquidacion_neta))}
+            ${fila('Límite de drawdown', (c.drawdown_max === null || c.drawdown_max === undefined || !isFinite(dd) || dd === 0) ? '—' : cuentasMonto(dd))}
+            ${fila('Posición', c.posicion_abierta ? 'Abierta' : 'Sin posición', c.posicion_abierta ? '#FFD700' : 'var(--gris)')}
+            ${cuentasBarraObjetivo(c)}
+          </div>
+          <div id="cuentaCfg_${id}" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--negro-border)">
+            <div style="font-size:12px;font-weight:600;margin-bottom:10px">Objetivo de ganancia (opcional)</div>
+            <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Saldo inicial ($)</label>
+            <input id="cfgSaldo_${id}" type="text" inputmode="decimal" value="${valSaldo}" placeholder="Ej: 25000" style="${inputEstilo};margin-bottom:10px">
+            <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Objetivo de ganancia ($)</label>
+            <input id="cfgObj_${id}" type="text" inputmode="decimal" value="${valObj}" placeholder="Ej: 1500 (vacío = sin objetivo)" style="${inputEstilo};margin-bottom:10px">
+            <div id="cuentaCfgMsg_${id}" style="font-size:12px;color:#E57373;min-height:16px;margin-bottom:8px"></div>
+            <div style="display:flex;gap:8px">
+              <button onclick="guardarConfigCuenta('${id}')" style="background:var(--rojo);color:white;border:none;padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600">Guardar</button>
+              <button onclick="cerrarConfigCuenta('${id}')" style="background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px">Cancelar</button>
+            </div>
+          </div>
         </div>`;
     }).join('');
 

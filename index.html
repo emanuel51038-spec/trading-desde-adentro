@@ -1785,6 +1785,7 @@
         <div class="panel-nav-dropdown-menu">
           <button class="panel-nav-dropdown-item" onclick="switchPanelTab('journal', document.getElementById('tabMiTrading'))">📒 Trading Journal</button>
           <button class="panel-nav-dropdown-item" onclick="switchPanelTab('fondeos', document.getElementById('tabMiTrading'))">🏦 Registro de Gastos (Fondeo)</button>
+          <button class="panel-nav-dropdown-item" onclick="switchPanelTab('cuentas', document.getElementById('tabMiTrading'))">📡 Monitor de Cuentas</button>
         </div>
       </div>
       <button class="panel-nav-btn" id="tabInversiones" onclick="switchPanelTab('inversiones', this)">💰 Mis Inversiones</button>
@@ -1843,6 +1844,11 @@
       <!-- Sección: Fondeos -->
       <div class="panel-section" id="sec-fondeos">
         <div id="fondeosContainer"></div>
+      </div>
+
+      <!-- Sección: Monitor de Cuentas -->
+      <div class="panel-section" id="sec-cuentas">
+        <div id="cuentasContainer"></div>
       </div>
 
       <!-- Sección: Mis Inversiones -->
@@ -2309,6 +2315,7 @@
     if (btn) btn.classList.add('active');
     if (sec === 'journal') cargarJournal();
     if (sec === 'fondeos') cargarFondeos();
+    if (sec === 'cuentas') cargarCuentas(); else detenerRefrescoCuentas();
     if (sec === 'inversiones') cargarInversiones();
     if (sec === 'afiliados') cargarAfiliados();
     if (sec === 'comunidad') cargarComunidad();
@@ -2324,7 +2331,7 @@
      RUTAS (URL con #hash)
      #landing · #login · #registro · #panel/<seccion>
   ══════════════════════ */
-  const SECCIONES_RUTEABLES = ['herramientas','historial','tienda','recursos','journal','fondeos','inversiones','afiliados','comunidad','operativagrabada','postmercado','mensajes','admin'];
+  const SECCIONES_RUTEABLES = ['herramientas','historial','tienda','recursos','journal','fondeos','cuentas','inversiones','afiliados','comunidad','operativagrabada','postmercado','mensajes','admin'];
   let _rutaDesdeHash = false;
 
   function actualizarHash(ruta) {
@@ -4693,6 +4700,126 @@
   /* ══════════════════════════════════════════════════════
      FONDEOS
   ══════════════════════════════════════════════════════ */
+
+  /* ══════════════════════
+     MONITOR DE CUENTAS
+     Estado en vivo de las cuentas, enviado por el add-on de NT8 (tabla cuentas_estado)
+  ══════════════════════ */
+  let _cuentasTimer = null;
+  const CUENTAS_VIVO_SEG = 120; // más de 2 min sin datos = sin conexión
+
+  function detenerRefrescoCuentas() {
+    if (_cuentasTimer) { clearInterval(_cuentasTimer); _cuentasTimer = null; }
+  }
+
+  async function cargarCuentas(silencioso) {
+    const cont = document.getElementById('cuentasContainer');
+    if (!cont || !sesiónActual) return;
+    if (!silencioso) {
+      cont.innerHTML = '<div style="text-align:center;padding:40px;color:var(--gris)"><span class="spinner"></span> Cargando cuentas...</div>';
+    }
+    const r = await sbFetch('/rest/v1/cuentas_estado?select=*&user_id=eq.' + sesiónActual.user.id + '&order=cuenta.asc', {}, sesiónActual.access_token);
+    if (!r.ok) {
+      if (!silencioso) cont.innerHTML = '<div style="text-align:center;padding:40px;color:#E57373">No se pudieron cargar las cuentas. Probá de nuevo en unos segundos.</div>';
+      return;
+    }
+    renderCuentas(cont, Array.isArray(r.data) ? r.data : []);
+    if (!_cuentasTimer) {
+      _cuentasTimer = setInterval(() => {
+        const sec = document.getElementById('sec-cuentas');
+        if (sec && sec.classList.contains('activa')) cargarCuentas(true);
+        else detenerRefrescoCuentas();
+      }, 15000);
+    }
+  }
+
+  function cuentasMonto(v, conSigno) {
+    if (v === null || v === undefined) return '—';
+    const n = Number(v);
+    if (!isFinite(n)) return '—';
+    const txt = Math.abs(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return (n < 0 ? '-' : (conSigno && n > 0 ? '+' : '')) + '$' + txt;
+  }
+
+  function cuentasColor(v) {
+    const n = Number(v);
+    if (v === null || v === undefined || !isFinite(n) || n === 0) return 'var(--blanco)';
+    return n > 0 ? 'var(--verde)' : '#E57373';
+  }
+
+  function cuentasHace(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    if (s < 60) return 'hace ' + s + ' s';
+    if (s < 3600) return 'hace ' + Math.floor(s / 60) + ' min';
+    if (s < 86400) return 'hace ' + Math.floor(s / 3600) + ' h';
+    return 'hace ' + Math.floor(s / 86400) + ' d';
+  }
+
+  function renderCuentas(cont, cuentas) {
+    const ahora = Date.now();
+    const info = cuentas.map(c => {
+      const edad = ahora - new Date(c.actualizado_en).getTime();
+      return { c, edad, vivo: edad < CUENTAS_VIVO_SEG * 1000 };
+    });
+    const enVivo = info.filter(x => x.vivo).length;
+    const balanceTotal = cuentas.reduce((a, c) => a + (Number(c.balance) || 0), 0);
+    const abiertoTotal = cuentas.reduce((a, c) => a + (Number(c.pnl_abierto) || 0), 0);
+
+    const header = `
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;flex-wrap:wrap;gap:12px">
+        <div>
+          <h2 style="font-family:'Bebas Neue',sans-serif;font-size:28px;letter-spacing:2px;margin-bottom:4px">MONITOR DE CUENTAS</h2>
+          <p style="font-size:13px;color:var(--gris)">Estado de tus cuentas, enviado desde NinjaTrader cada 30 segundos.</p>
+        </div>
+        <button onclick="cargarCuentas()" style="background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:10px 18px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600">↻ Actualizar</button>
+      </div>`;
+
+    if (cuentas.length === 0) {
+      cont.innerHTML = header + `
+        <div style="text-align:center;padding:60px 20px;color:var(--gris);background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px">
+          <div style="font-size:36px;margin-bottom:12px">📡</div>
+          <div style="font-size:15px;font-weight:600;margin-bottom:6px;color:var(--blanco)">Todavía no llegaron cuentas</div>
+          <div style="font-size:13px">Abrí NinjaTrader, entrá al add-on Trading Journal e iniciá el monitoreo de tus cuentas.</div>
+        </div>`;
+      return;
+    }
+
+    const resumen = `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:24px">
+        ${renderFondeoCard('CUENTAS', String(cuentas.length), 'var(--blanco)', enVivo + ' en vivo')}
+        ${renderFondeoCard('BALANCE TOTAL', cuentasMonto(balanceTotal), 'var(--blanco)')}
+        ${renderFondeoCard('P&L ABIERTO TOTAL', cuentasMonto(abiertoTotal, true), cuentasColor(abiertoTotal))}
+      </div>`;
+
+    const fila = (label, valor, color) => `
+      <div style="display:flex;justify-content:space-between;align-items:baseline;padding:5px 0;font-size:13px">
+        <span style="color:var(--gris)">${label}</span>
+        <span style="font-weight:600;color:${color || 'var(--blanco)'}">${valor}</span>
+      </div>`;
+
+    const tarjetas = info.map(({ c, edad, vivo }) => {
+      const colorPunto = vivo ? 'var(--verde)' : '#E57373';
+      const estado = vivo ? 'En vivo' : 'Sin conexión';
+      const dd = Number(c.drawdown_max);
+      return `
+        <div style="background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:18px 20px;${vivo ? '' : 'opacity:.7'}">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+            <span style="width:9px;height:9px;border-radius:50%;background:${colorPunto};display:inline-block;flex:0 0 auto"></span>
+            <span style="font-weight:700;font-size:15px;word-break:break-all">${esc(c.cuenta)}</span>
+          </div>
+          <div style="font-size:11px;color:#666;margin-bottom:12px">${estado} · ${cuentasHace(edad)}${c.conexion ? ' · ' + esc(c.conexion) : ''}</div>
+          <div style="font-family:'Bebas Neue',sans-serif;font-size:30px;letter-spacing:1px;margin-bottom:8px">${cuentasMonto(c.balance)}</div>
+          ${fila('P&L realizado', cuentasMonto(c.pnl_realizado, true), cuentasColor(c.pnl_realizado))}
+          ${fila('P&L abierto', cuentasMonto(c.pnl_abierto, true), cuentasColor(c.pnl_abierto))}
+          ${fila('Liquidación neta', cuentasMonto(c.liquidacion_neta))}
+          ${fila('Drawdown máx.', (c.drawdown_max === null || c.drawdown_max === undefined || !isFinite(dd) || dd === 0) ? '—' : cuentasMonto(dd))}
+          ${fila('Posición', c.posicion_abierta ? 'Abierta' : 'Sin posición', c.posicion_abierta ? '#FFD700' : 'var(--gris)')}
+        </div>`;
+    }).join('');
+
+    cont.innerHTML = header + resumen +
+      `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px">${tarjetas}</div>`;
+  }
 
   let _fondeosFiltrados = [];
   let _gastoCategorias = [];

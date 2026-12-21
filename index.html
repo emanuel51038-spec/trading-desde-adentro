@@ -4707,20 +4707,29 @@
   ══════════════════════ */
   let _cuentasTimer = null;
   let _cuentaEditando = null; // id de la cuenta con el formulario de objetivo abierto
+  let _cuentaDetalle = null;  // id de la cuenta cuyo detalle está abierto
+  let _cuentasCache = {};     // id -> última fila conocida de cuentas_estado
+  let _detalleCharts = [];    // gráficos Chart.js del detalle (para destruirlos al salir)
   const CUENTAS_VIVO_SEG = 120; // más de 2 min sin datos = sin conexión
 
   function detenerRefrescoCuentas() {
     if (_cuentasTimer) { clearInterval(_cuentasTimer); _cuentasTimer = null; }
     _cuentaEditando = null;
+    _cuentaDetalle = null;
+    destruirChartsDetalle();
   }
 
   async function cargarCuentas(silencioso) {
     const cont = document.getElementById('cuentasContainer');
     if (!cont || !sesiónActual) return;
+    // Con el detalle abierto solo se refresca la parte en vivo
+    if (silencioso && _cuentaDetalle) { refrescarDetalleLive(); return; }
     // No pisar el formulario mientras la persona lo está completando
     if (silencioso && _cuentaEditando) return;
     if (!silencioso) {
       _cuentaEditando = null;
+      _cuentaDetalle = null;
+      destruirChartsDetalle();
       cont.innerHTML = '<div style="text-align:center;padding:40px;color:var(--gris)"><span class="spinner"></span> Cargando cuentas...</div>';
     }
     const r = await sbFetch('/rest/v1/cuentas_estado?select=*&user_id=eq.' + sesiónActual.user.id + '&order=cuenta.asc', {}, sesiónActual.access_token);
@@ -4729,6 +4738,7 @@
       return;
     }
     if (silencioso && _cuentaEditando) return;
+    if (_cuentaDetalle) return;
     renderCuentas(cont, Array.isArray(r.data) ? r.data : []);
     if (!_cuentasTimer) {
       _cuentasTimer = setInterval(() => {
@@ -4834,12 +4844,205 @@
     cargarCuentas(true);
   }
 
+  /* ── Detalle de una cuenta: estado en vivo + métricas del journal filtradas por cuenta ── */
+  function cuentasFila(label, valor, color) {
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:baseline;padding:5px 0;font-size:13px">
+        <span style="color:var(--gris)">${label}</span>
+        <span style="font-weight:600;color:${color || 'var(--blanco)'}">${valor}</span>
+      </div>`;
+  }
+
+  function cuentasFilasLive(c) {
+    const dd = Number(c.drawdown_max);
+    const ddTxt = (c.drawdown_max === null || c.drawdown_max === undefined || !isFinite(dd) || dd === 0) ? '—' : cuentasMonto(dd);
+    return cuentasFila('P&L realizado', cuentasMonto(c.pnl_realizado, true), cuentasColor(c.pnl_realizado))
+      + cuentasFila('P&L abierto', cuentasMonto(c.pnl_abierto, true), cuentasColor(c.pnl_abierto))
+      + cuentasFila('Liquidación neta', cuentasMonto(c.liquidacion_neta))
+      + cuentasFila('Drawdown (Tradovate)', ddTxt)
+      + cuentasFila('Posición', c.posicion_abierta ? 'Abierta' : 'Sin posición', c.posicion_abierta ? '#FFD700' : 'var(--gris)');
+  }
+
+  function destruirChartsDetalle() {
+    _detalleCharts.forEach(ch => { try { ch.destroy(); } catch (e) {} });
+    _detalleCharts = [];
+  }
+
+  function renderDetalleLive(c) {
+    const edad = Date.now() - new Date(c.actualizado_en).getTime();
+    const vivo = edad < CUENTAS_VIVO_SEG * 1000;
+    return `
+      <div style="background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:18px 20px;margin-bottom:20px">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+          <span style="width:9px;height:9px;border-radius:50%;background:${vivo ? 'var(--verde)' : '#E57373'};display:inline-block"></span>
+          <span style="font-size:12px;color:var(--gris)">${vivo ? 'En vivo' : 'Sin conexión'} · ${cuentasHace(edad)}${c.conexion ? ' · ' + esc(c.conexion) : ''}</span>
+        </div>
+        <div style="font-family:'Bebas Neue',sans-serif;font-size:36px;letter-spacing:1px;margin-bottom:8px">${cuentasMonto(c.balance)}</div>
+        ${cuentasFilasLive(c)}
+        ${cuentasBarraObjetivo(c)}
+      </div>`;
+  }
+
+  async function refrescarDetalleLive() {
+    const id = _cuentaDetalle;
+    if (!id) return;
+    const box = document.getElementById('detalleLive');
+    if (!box) return;
+    const r = await sbFetch('/rest/v1/cuentas_estado?select=*&id=eq.' + encodeURIComponent(id), {}, sesiónActual.access_token);
+    if (!r.ok || !Array.isArray(r.data) || !r.data[0] || _cuentaDetalle !== id) return;
+    _cuentasCache[id] = r.data[0];
+    box.innerHTML = renderDetalleLive(r.data[0]);
+  }
+
+  function cerrarDetalleCuenta() {
+    _cuentaDetalle = null;
+    destruirChartsDetalle();
+    cargarCuentas();
+  }
+
+  function cuentasDuracion(seg) {
+    const s = Number(seg);
+    if (!isFinite(s) || s <= 0) return '—';
+    if (s < 60) return Math.round(s) + ' s';
+    if (s < 3600) return Math.floor(s / 60) + ' min';
+    return Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min';
+  }
+
+  async function abrirDetalleCuenta(id) {
+    const cont = document.getElementById('cuentasContainer');
+    const c = _cuentasCache[id];
+    if (!cont || !c || !sesiónActual) return;
+    _cuentaDetalle = id;
+    _cuentaEditando = null;
+    destruirChartsDetalle();
+    cont.innerHTML = '<div style="text-align:center;padding:40px;color:var(--gris)"><span class="spinner"></span> Cargando cuenta...</div>';
+
+    const uid = sesiónActual.user.id, tk = sesiónActual.access_token;
+    const [rOps, rCom] = await Promise.all([
+      sbFetch('/rest/v1/operaciones_journal?select=*&user_id=eq.' + uid + '&cuenta=eq.' + encodeURIComponent(c.cuenta) + '&order=fecha.desc&limit=1000', {}, tk),
+      sbFetch('/rest/v1/comisiones_journal?select=instrumento,comision_por_contrato&user_id=eq.' + uid, {}, tk)
+    ]);
+    if (_cuentaDetalle !== id) return; // la persona salió mientras cargaba
+    if (!rOps.ok || !Array.isArray(rOps.data)) {
+      cont.innerHTML = '<button onclick="cerrarDetalleCuenta()" style="background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px;margin-bottom:16px">← Volver a cuentas</button><div style="padding:30px;text-align:center;color:#E57373">No se pudieron cargar las operaciones de esta cuenta.</div>';
+      return;
+    }
+    _comisiones = {};
+    if (rCom.ok && Array.isArray(rCom.data)) rCom.data.forEach(x => { _comisiones[x.instrumento] = Number(x.comision_por_contrato); });
+    const ops = rOps.data.filter(o => o.pnl !== null);
+
+    const volver = `<button onclick="cerrarDetalleCuenta()" style="background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px;margin-bottom:16px">← Volver a cuentas</button>`;
+    const titulo = `
+      <h2 style="font-family:'Bebas Neue',sans-serif;font-size:28px;letter-spacing:2px;margin-bottom:4px;word-break:break-all">${esc(c.cuenta)}</h2>
+      <p style="font-size:13px;color:var(--gris);margin-bottom:20px">Estado en vivo y métricas de las operaciones registradas en esta cuenta.</p>`;
+    const live = `<div id="detalleLive">${renderDetalleLive(c)}</div>`;
+
+    if (ops.length === 0) {
+      cont.innerHTML = volver + titulo + live + `
+        <div style="text-align:center;padding:50px 20px;color:var(--gris);background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px">
+          <div style="font-size:15px;font-weight:600;margin-bottom:6px;color:var(--blanco)">Todavía no hay operaciones en esta cuenta</div>
+          <div style="font-size:13px">Cuando cierres una operación con el add-on activo, van a aparecer acá las métricas.</div>
+        </div>`;
+      return;
+    }
+
+    const stats = calcularStats(ops);
+    const cardEstilo = 'background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:20px';
+    const tituloCard = 'font-size:12px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:var(--gris);margin-bottom:14px';
+    const thEstilo = 'text-align:left;padding:8px 10px;font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--gris);border-bottom:1px solid var(--negro-border)';
+    const tdEstilo = 'padding:8px 10px;font-size:13px;border-bottom:1px solid var(--negro-border);white-space:nowrap';
+    const filas = ops.slice(0, 50).map(o => {
+      const n = pnlNeto(o);
+      const f = new Date(o.fecha).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+      return `<tr>
+        <td style="${tdEstilo}">${esc(f)}</td>
+        <td style="${tdEstilo}">${esc(o.instrumento || '—')}</td>
+        <td style="${tdEstilo}">${esc(o.direccion || '—')}</td>
+        <td style="${tdEstilo}">${esc(String(o.cantidad || 1))}</td>
+        <td style="${tdEstilo}">${cuentasDuracion(o.duracion_segundos)}</td>
+        <td style="${tdEstilo};text-align:right;font-weight:600;color:${cuentasColor(n)}">${cuentasMonto(n, true)}</td>
+      </tr>`;
+    }).join('');
+
+    cont.innerHTML = volver + titulo + live + `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:24px">
+        ${_renderStatsCardsHTML(stats)}
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:24px">
+        <div style="${cardEstilo}">
+          <div style="${tituloCard}">Equity curve (${ops.length} operaciones)</div>
+          <div style="position:relative;height:220px"><canvas id="detalleEquityCanvas"></canvas></div>
+        </div>
+        <div style="${cardEstilo}">
+          <div style="${tituloCard}">P&L por día (últimos 30 días operados)</div>
+          <div style="position:relative;height:220px"><canvas id="detalleDiasCanvas"></canvas></div>
+        </div>
+      </div>
+      <div style="${cardEstilo}">
+        <div style="${tituloCard}">Últimas operaciones${ops.length > 50 ? ' (50 de ' + ops.length + ')' : ''}</div>
+        <div style="overflow-x:auto">
+          <table style="width:100%;border-collapse:collapse">
+            <thead><tr>
+              <th style="${thEstilo}">Fecha</th><th style="${thEstilo}">Instrumento</th><th style="${thEstilo}">Dirección</th>
+              <th style="${thEstilo}">Cant.</th><th style="${thEstilo}">Duración</th><th style="${thEstilo};text-align:right">P&L neto</th>
+            </tr></thead>
+            <tbody>${filas}</tbody>
+          </table>
+        </div>
+      </div>`;
+    setTimeout(() => { if (_cuentaDetalle === id) dibujarDetalleCharts(ops); }, 30);
+  }
+
+  function dibujarDetalleCharts(ops) {
+    if (typeof Chart === 'undefined') return;
+    const verde = (getComputedStyle(document.documentElement).getPropertyValue('--verde') || '').trim() || '#2ECC71';
+    const rojo = '#E57373';
+    const opciones = () => ({
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#888', maxTicksLimit: 8 }, grid: { color: '#1E1E1E' } },
+        y: { ticks: { color: '#888' }, grid: { color: '#1E1E1E' } }
+      }
+    });
+    const asc = [...ops].reverse(); // ops viene de más nuevo a más viejo
+    let acum = 0;
+    const equity = asc.map(o => { acum += pnlNeto(o); return Math.round(acum * 100) / 100; });
+    const c1 = document.getElementById('detalleEquityCanvas');
+    if (c1) {
+      _detalleCharts.push(new Chart(c1, {
+        type: 'line',
+        data: { labels: equity.map((_, i) => i + 1), datasets: [{ data: equity, borderColor: verde, backgroundColor: 'transparent', borderWidth: 2, pointRadius: equity.length > 60 ? 0 : 2, tension: 0.2 }] },
+        options: opciones()
+      }));
+    }
+    const porDia = {};
+    asc.forEach(o => {
+      const d = new Date(o.fecha);
+      const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      porDia[k] = (porDia[k] || 0) + pnlNeto(o);
+    });
+    const dias = Object.keys(porDia).sort().slice(-30);
+    const valores = dias.map(k => Math.round(porDia[k] * 100) / 100);
+    const c2 = document.getElementById('detalleDiasCanvas');
+    if (c2) {
+      _detalleCharts.push(new Chart(c2, {
+        type: 'bar',
+        data: { labels: dias.map(k => k.slice(8) + '/' + k.slice(5, 7)), datasets: [{ data: valores, backgroundColor: valores.map(v => v >= 0 ? verde : rojo), borderRadius: 4 }] },
+        options: opciones()
+      }));
+    }
+  }
+
   function renderCuentas(cont, cuentas) {
     const ahora = Date.now();
     const info = cuentas.map(c => {
       const edad = ahora - new Date(c.actualizado_en).getTime();
       return { c, edad, vivo: edad < CUENTAS_VIVO_SEG * 1000 };
     });
+    _cuentasCache = {};
+    cuentas.forEach(c => { _cuentasCache[c.id] = c; });
     const enVivo = info.filter(x => x.vivo).length;
     const balanceTotal = cuentas.reduce((a, c) => a + (Number(c.balance) || 0), 0);
     const abiertoTotal = cuentas.reduce((a, c) => a + (Number(c.pnl_abierto) || 0), 0);
@@ -4901,13 +5104,10 @@
           <div style="${vivo ? '' : 'opacity:.7'}">
             <div style="font-size:11px;color:#666;margin-bottom:12px">${estado} · ${cuentasHace(edad)}${c.conexion ? ' · ' + esc(c.conexion) : ''}</div>
             <div style="font-family:'Bebas Neue',sans-serif;font-size:30px;letter-spacing:1px;margin-bottom:8px">${cuentasMonto(c.balance)}</div>
-            ${fila('P&L realizado', cuentasMonto(c.pnl_realizado, true), cuentasColor(c.pnl_realizado))}
-            ${fila('P&L abierto', cuentasMonto(c.pnl_abierto, true), cuentasColor(c.pnl_abierto))}
-            ${fila('Liquidación neta', cuentasMonto(c.liquidacion_neta))}
-            ${fila('Límite de drawdown', (c.drawdown_max === null || c.drawdown_max === undefined || !isFinite(dd) || dd === 0) ? '—' : cuentasMonto(dd))}
-            ${fila('Posición', c.posicion_abierta ? 'Abierta' : 'Sin posición', c.posicion_abierta ? '#FFD700' : 'var(--gris)')}
+            ${cuentasFilasLive(c)}
             ${cuentasBarraObjetivo(c)}
           </div>
+          <button onclick="abrirDetalleCuenta('${id}')" style="width:100%;margin-top:14px;background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:9px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600">👁 Ver cuenta</button>
           <div id="cuentaCfg_${id}" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--negro-border)">
             <div style="font-size:12px;font-weight:600;margin-bottom:10px">Objetivo de ganancia (opcional)</div>
             <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Saldo inicial ($)</label>

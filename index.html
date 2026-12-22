@@ -4823,13 +4823,17 @@
     };
     const saldo = leer('cfgSaldo_' + id);
     const obj   = leer('cfgObj_' + id);
-    if (Number.isNaN(saldo) || Number.isNaN(obj)) { msg.textContent = 'Ingresá números válidos (sin signo negativo).'; return; }
+    const ddMax = leer('cfgDD_' + id);
+    const fase  = document.getElementById('cfgFase_' + id).value === 'funded' ? 'funded' : 'evaluacion';
+    const tipoSel = document.getElementById('cfgTipo_' + id).value;
+    const tipo  = (tipoSel === 'eod' || tipoSel === 'intradia') ? tipoSel : null;
+    if (Number.isNaN(saldo) || Number.isNaN(obj) || Number.isNaN(ddMax)) { msg.textContent = 'Ingresá números válidos (sin signo negativo).'; return; }
     if (obj !== null && obj > 0 && saldo === null) { msg.textContent = 'Para ver el progreso, cargá también el saldo inicial.'; return; }
     msg.textContent = 'Guardando...';
     const r = await sbFetch('/rest/v1/cuentas_estado?id=eq.' + encodeURIComponent(id), {
       method: 'PATCH',
       headers: { 'Prefer': 'return=minimal' },
-      body: JSON.stringify({ saldo_inicial: saldo, objetivo_ganancia: obj })
+      body: JSON.stringify({ saldo_inicial: saldo, objetivo_ganancia: obj, fase: fase, tipo_drawdown: tipo, drawdown_maximo: ddMax })
     }, sesiónActual.access_token);
     if (!r.ok) { msg.textContent = 'No se pudo guardar. Probá de nuevo.'; return; }
     _cuentaEditando = null;
@@ -4853,13 +4857,21 @@
       </div>`;
   }
 
+  function cuentasBadges(c) {
+    const pill = (txt, color) => `<span style="font-size:10px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;padding:2px 8px;border-radius:10px;border:1px solid ${color};color:${color}">${txt}</span>`;
+    const fase = c.fase === 'funded' ? pill('Funded', 'var(--verde)') : pill('Evaluación', '#FFD700');
+    const tipo = c.tipo_drawdown === 'eod' ? pill('DD EOD', 'var(--gris)')
+      : (c.tipo_drawdown === 'intradia' ? pill('DD intradía', 'var(--gris)') : '');
+    return fase + tipo;
+  }
+
   function cuentasFilasLive(c) {
-    const dd = Number(c.drawdown_max);
-    const ddTxt = (c.drawdown_max === null || c.drawdown_max === undefined || !isFinite(dd) || dd === 0) ? '—' : cuentasMonto(dd);
+    const ddm = Number(c.drawdown_maximo);
+    const ddTxt = (c.drawdown_maximo === null || c.drawdown_maximo === undefined || !isFinite(ddm) || ddm <= 0) ? 'Sin configurar (⚙)' : cuentasMonto(ddm);
     return cuentasFila('P&L realizado', cuentasMonto(c.pnl_realizado, true), cuentasColor(c.pnl_realizado))
       + cuentasFila('P&L abierto', cuentasMonto(c.pnl_abierto, true), cuentasColor(c.pnl_abierto))
       + cuentasFila('Liquidación neta', cuentasMonto(c.liquidacion_neta))
-      + cuentasFila('Drawdown (Tradovate)', ddTxt)
+      + cuentasFila('Drawdown máximo', ddTxt)
       + cuentasFila('Posición', c.posicion_abierta ? 'Abierta' : 'Sin posición', c.posicion_abierta ? '#FFD700' : 'var(--gris)');
   }
 
@@ -4877,6 +4889,7 @@
           <span style="width:9px;height:9px;border-radius:50%;background:${vivo ? 'var(--verde)' : '#E57373'};display:inline-block"></span>
           <span style="font-size:12px;color:var(--gris)">${vivo ? 'En vivo' : 'Sin conexión'} · ${cuentasHace(edad)}${c.conexion ? ' · ' + esc(c.conexion) : ''}</span>
         </div>
+        <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">${cuentasBadges(c)}</div>
         <div style="font-family:'Bebas Neue',sans-serif;font-size:36px;letter-spacing:1px;margin-bottom:8px">${cuentasMonto(c.balance)}</div>
         ${cuentasFilasLive(c)}
         ${cuentasBarraObjetivo(c)}
@@ -5082,7 +5095,7 @@
     const inputEstilo = "width:100%;background:#0D0D0D;border:1px solid #1E1E1E;color:var(--blanco);padding:7px 12px;border-radius:8px;font-size:13px;font-family:'DM Sans',sans-serif;box-sizing:border-box";
     const btnChico = "background:transparent;color:var(--gris);border:1px solid var(--negro-border);padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px";
 
-    const tarjetas = info.map(({ c, edad, vivo }) => {
+    const htmls = info.map(({ c, edad, vivo }) => {
       const id = esc(c.id);
       const colorPunto = vivo ? 'var(--verde)' : '#E57373';
       const estado = vivo ? 'En vivo' : 'Sin conexión';
@@ -5102,6 +5115,7 @@
             </div>
           </div>
           <div style="${vivo ? '' : 'opacity:.7'}">
+            <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">${cuentasBadges(c)}</div>
             <div style="font-size:11px;color:#666;margin-bottom:12px">${estado} · ${cuentasHace(edad)}${c.conexion ? ' · ' + esc(c.conexion) : ''}</div>
             <div style="font-family:'Bebas Neue',sans-serif;font-size:30px;letter-spacing:1px;margin-bottom:8px">${cuentasMonto(c.balance)}</div>
             ${cuentasFilasLive(c)}
@@ -5109,10 +5123,23 @@
           </div>
           <button onclick="abrirDetalleCuenta('${id}')" style="width:100%;margin-top:14px;background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:9px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600">👁 Ver cuenta</button>
           <div id="cuentaCfg_${id}" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--negro-border)">
-            <div style="font-size:12px;font-weight:600;margin-bottom:10px">Objetivo de ganancia (opcional)</div>
+            <div style="font-size:12px;font-weight:600;margin-bottom:10px">Configuración de la cuenta</div>
+            <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Fase</label>
+            <select id="cfgFase_${id}" style="${inputEstilo};margin-bottom:10px">
+              <option value="evaluacion" ${c.fase !== 'funded' ? 'selected' : ''}>Evaluación</option>
+              <option value="funded" ${c.fase === 'funded' ? 'selected' : ''}>Funded</option>
+            </select>
+            <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Tipo de drawdown</label>
+            <select id="cfgTipo_${id}" style="${inputEstilo};margin-bottom:10px">
+              <option value="" ${!c.tipo_drawdown ? 'selected' : ''}>Sin definir</option>
+              <option value="eod" ${c.tipo_drawdown === 'eod' ? 'selected' : ''}>EOD (al cierre del día)</option>
+              <option value="intradia" ${c.tipo_drawdown === 'intradia' ? 'selected' : ''}>Intradía (en directo)</option>
+            </select>
+            <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Drawdown máximo ($)</label>
+            <input id="cfgDD_${id}" type="text" inputmode="decimal" value="${(c.drawdown_maximo === null || c.drawdown_maximo === undefined) ? '' : Number(c.drawdown_maximo)}" placeholder="Ej: 1500" style="${inputEstilo};margin-bottom:10px">
             <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Saldo inicial ($)</label>
             <input id="cfgSaldo_${id}" type="text" inputmode="decimal" value="${valSaldo}" placeholder="Ej: 25000" style="${inputEstilo};margin-bottom:10px">
-            <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Objetivo de ganancia ($)</label>
+            <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Objetivo de ganancia ($, opcional)</label>
             <input id="cfgObj_${id}" type="text" inputmode="decimal" value="${valObj}" placeholder="Ej: 1500 (vacío = sin objetivo)" style="${inputEstilo};margin-bottom:10px">
             <div id="cuentaCfgMsg_${id}" style="font-size:12px;color:#E57373;min-height:16px;margin-bottom:8px"></div>
             <div style="display:flex;gap:8px">
@@ -5121,10 +5148,17 @@
             </div>
           </div>
         </div>`;
-    }).join('');
+    });
 
-    cont.innerHTML = header + resumen +
-      `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px">${tarjetas}</div>`;
+    const grupo = (fase, titulo) => {
+      const items = htmls.filter((_, i) => (info[i].c.fase === 'funded' ? 'funded' : 'evaluacion') === fase);
+      if (items.length === 0) return '';
+      return `
+        <div style="font-size:12px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:var(--gris);margin:8px 0 12px">${titulo} (${items.length})</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;margin-bottom:28px">${items.join('')}</div>`;
+    };
+
+    cont.innerHTML = header + resumen + grupo('evaluacion', 'Evaluaciones') + grupo('funded', 'Funded');
   }
 
   let _fondeosFiltrados = [];

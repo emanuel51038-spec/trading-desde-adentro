@@ -4824,16 +4824,17 @@
     const saldo = leer('cfgSaldo_' + id);
     const obj   = leer('cfgObj_' + id);
     const ddMax = leer('cfgDD_' + id);
+    const tope  = leer('cfgTope_' + id);
     const fase  = document.getElementById('cfgFase_' + id).value === 'funded' ? 'funded' : 'evaluacion';
     const tipoSel = document.getElementById('cfgTipo_' + id).value;
     const tipo  = (tipoSel === 'eod' || tipoSel === 'intradia') ? tipoSel : null;
-    if (Number.isNaN(saldo) || Number.isNaN(obj) || Number.isNaN(ddMax)) { msg.textContent = 'Ingresá números válidos (sin signo negativo).'; return; }
+    if (Number.isNaN(saldo) || Number.isNaN(obj) || Number.isNaN(ddMax) || Number.isNaN(tope)) { msg.textContent = 'Ingresá números válidos (sin signo negativo).'; return; }
     if (obj !== null && obj > 0 && saldo === null) { msg.textContent = 'Para ver el progreso, cargá también el saldo inicial.'; return; }
     msg.textContent = 'Guardando...';
     const r = await sbFetch('/rest/v1/cuentas_estado?id=eq.' + encodeURIComponent(id), {
       method: 'PATCH',
       headers: { 'Prefer': 'return=minimal' },
-      body: JSON.stringify({ saldo_inicial: saldo, objetivo_ganancia: obj, fase: fase, tipo_drawdown: tipo, drawdown_maximo: ddMax })
+      body: JSON.stringify({ saldo_inicial: saldo, objetivo_ganancia: obj, fase: fase, tipo_drawdown: tipo, drawdown_maximo: ddMax, piso_tope: tope })
     }, sesiónActual.access_token);
     if (!r.ok) { msg.textContent = 'No se pudo guardar. Probá de nuevo.'; return; }
     _cuentaEditando = null;
@@ -4859,7 +4860,7 @@
 
   // Estimación del saldo mínimo (piso de drawdown) según el tipo de cuenta:
   // intradía = pico de liquidación neta − DD; EOD = mayor saldo de cierre − DD.
-  // En funded, el piso se detiene en saldo inicial + $100.
+  // Si la cuenta tiene un tope configurado (piso_tope), el piso se detiene ahí; si no, sigue subiendo.
   function cuentasPisoDD(c) {
     const dd = Number(c.drawdown_maximo);
     if (c.drawdown_maximo === null || c.drawdown_maximo === undefined || !isFinite(dd) || dd <= 0) return null;
@@ -4871,7 +4872,8 @@
     if (pico <= 0) return null;
     let piso = pico - dd;
     let bloqueado = false;
-    if (c.fase === 'funded' && base > 0 && piso > base + 100) { piso = base + 100; bloqueado = true; }
+    const topeRaw = Number(c.piso_tope);
+    if (c.piso_tope !== null && c.piso_tope !== undefined && isFinite(topeRaw) && topeRaw > 0 && piso > topeRaw) { piso = topeRaw; bloqueado = true; }
     const liqRaw = Number(c.liquidacion_neta);
     const actual = (c.liquidacion_neta !== null && c.liquidacion_neta !== undefined && isFinite(liqRaw)) ? liqRaw : Number(c.balance);
     if (!isFinite(actual)) return null;
@@ -5195,6 +5197,8 @@
             </select>
             <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Drawdown máximo ($)</label>
             <input id="cfgDD_${id}" type="text" inputmode="decimal" value="${(c.drawdown_maximo === null || c.drawdown_maximo === undefined) ? '' : Number(c.drawdown_maximo)}" placeholder="Ej: 1500" style="${inputEstilo};margin-bottom:10px">
+            <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Tope del saldo mínimo ($, opcional)</label>
+            <input id="cfgTope_${id}" type="text" inputmode="decimal" value="${(c.piso_tope === null || c.piso_tope === undefined) ? '' : Number(c.piso_tope)}" placeholder="Ej: 25100 (vacío = sigue subiendo)" style="${inputEstilo};margin-bottom:10px">
             <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Saldo inicial ($)</label>
             <input id="cfgSaldo_${id}" type="text" inputmode="decimal" value="${valSaldo}" placeholder="Ej: 25000" style="${inputEstilo};margin-bottom:10px">
             <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Objetivo de ganancia ($, opcional)</label>

@@ -4842,7 +4842,12 @@
   }
 
   async function quitarCuenta(id, nombre) {
-    if (!confirm('¿Quitar la cuenta ' + nombre + ' del monitor? Si vuelve a monitorearse desde NinjaTrader, reaparece sola.')) return;
+    const fila = _cuentasCache[id];
+    const enVivo = fila && (Date.now() - new Date(fila.actualizado_en).getTime()) < CUENTAS_VIVO_SEG * 1000;
+    const aviso = enVivo
+      ? '¿Quitar la cuenta ' + nombre + ' del monitor?\n\nEstá en vivo: si NinjaTrader sigue monitoreándola, va a reaparecer sola en unos segundos. Para que no vuelva, desmarcala en el add-on (Detener monitoreo).'
+      : '¿Quitar la cuenta ' + nombre + ' del monitor? Si vuelve a monitorearse desde NinjaTrader, reaparece sola.';
+    if (!confirm(aviso)) return;
     const r = await sbFetch('/rest/v1/cuentas_estado?id=eq.' + encodeURIComponent(id), { method: 'DELETE' }, sesiónActual.access_token);
     if (!r.ok) { alert('No se pudo quitar la cuenta. Probá de nuevo.'); return; }
     _cuentaEditando = null;
@@ -5178,7 +5183,7 @@
             </div>
             <div style="display:flex;gap:6px;flex:0 0 auto">
               <button title="Objetivo de ganancia" onclick="abrirConfigCuenta('${id}')" style="${btnChico}">⚙</button>
-              ${vivo ? '' : `<button onclick="quitarCuenta('${id}', '${esc(c.cuenta).replace(/['"]/g, '')}')" style="${btnChico};color:#E57373">Quitar</button>`}
+              <button onclick="quitarCuenta('${id}', '${esc(c.cuenta).replace(/['"]/g, '')}')" style="${btnChico};color:#E57373">Quitar</button>
             </div>
           </div>
           <div style="${vivo ? '' : 'opacity:.7'}">

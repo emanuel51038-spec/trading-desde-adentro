@@ -5116,7 +5116,15 @@
     _cuentasCache = {};
     cuentas.forEach(c => { _cuentasCache[c.id] = c; });
     const enVivo = info.filter(x => x.vivo).length;
-    const balanceTotal = cuentas.reduce((a, c) => a + (Number(c.balance) || 0), 0);
+    const sumaBalance = (arr) => arr.reduce((a, c) => a + (Number(c.balance) || 0), 0);
+    const cuentasFunded = cuentas.filter(c => c.fase === 'funded');
+    const cuentasEval   = cuentas.filter(c => c.fase !== 'funded');
+    const txtCuentas = (n) => n + (n === 1 ? ' cuenta' : ' cuentas');
+    // Sin cuentas funded: un solo balance total. Con funded: se muestran por separado.
+    const tarjetasBalance = cuentasFunded.length === 0
+      ? renderFondeoCard('BALANCE TOTAL', cuentasMonto(sumaBalance(cuentas)), 'var(--blanco)')
+      : renderFondeoCard('BALANCE FUNDED', cuentasMonto(sumaBalance(cuentasFunded)), 'var(--verde)', txtCuentas(cuentasFunded.length))
+        + (cuentasEval.length > 0 ? renderFondeoCard('BALANCE EVALUACIONES', cuentasMonto(sumaBalance(cuentasEval)), 'var(--blanco)', txtCuentas(cuentasEval.length)) : '');
     const abiertoTotal = cuentas.reduce((a, c) => a + (Number(c.pnl_abierto) || 0), 0);
 
     const header = `
@@ -5141,7 +5149,7 @@
     const resumen = `
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:24px">
         ${renderFondeoCard('CUENTAS', String(cuentas.length), 'var(--blanco)', enVivo + ' en vivo')}
-        ${renderFondeoCard('BALANCE TOTAL', cuentasMonto(balanceTotal), 'var(--blanco)')}
+        ${tarjetasBalance}
         ${renderFondeoCard('P&L ABIERTO TOTAL', cuentasMonto(abiertoTotal, true), cuentasColor(abiertoTotal))}
       </div>`;
 

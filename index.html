@@ -4857,6 +4857,62 @@
       </div>`;
   }
 
+  // Estimación del saldo mínimo (piso de drawdown) según el tipo de cuenta:
+  // intradía = pico de liquidación neta − DD; EOD = mayor saldo de cierre − DD.
+  // En funded, el piso se detiene en saldo inicial + $100.
+  function cuentasPisoDD(c) {
+    const dd = Number(c.drawdown_maximo);
+    if (c.drawdown_maximo === null || c.drawdown_maximo === undefined || !isFinite(dd) || dd <= 0) return null;
+    if (c.tipo_drawdown !== 'eod' && c.tipo_drawdown !== 'intradia') return null;
+    const baseRaw = Number(c.saldo_inicial);
+    const base = (c.saldo_inicial === null || c.saldo_inicial === undefined || !isFinite(baseRaw)) ? 0 : baseRaw;
+    const picoRaw = Number(c.tipo_drawdown === 'eod' ? c.pico_cierre : c.pico_liquidacion);
+    const pico = Math.max(isFinite(picoRaw) ? picoRaw : 0, base);
+    if (pico <= 0) return null;
+    let piso = pico - dd;
+    let bloqueado = false;
+    if (c.fase === 'funded' && base > 0 && piso > base + 100) { piso = base + 100; bloqueado = true; }
+    const liqRaw = Number(c.liquidacion_neta);
+    const actual = (c.liquidacion_neta !== null && c.liquidacion_neta !== undefined && isFinite(liqRaw)) ? liqRaw : Number(c.balance);
+    if (!isFinite(actual)) return null;
+    const margen = actual - piso;
+    const pct = Math.max(0, Math.min(100, margen / dd * 100));
+    return { piso, margen, pct, bloqueado, dd };
+  }
+
+  function cuentasColorMargen(pct) {
+    return pct < 25 ? '#E57373' : (pct < 50 ? '#FFD700' : 'var(--verde)');
+  }
+
+  function cuentasFilasPiso(c) {
+    const p = cuentasPisoDD(c);
+    if (!p) return '';
+    return cuentasFila('Saldo mínimo (est.)' + (p.bloqueado ? ' 🔒' : ''), cuentasMonto(p.piso))
+      + cuentasFila('Margen hasta el mínimo', cuentasMonto(p.margen), cuentasColorMargen(p.pct));
+  }
+
+  function cuentasBarraDrawdown(c) {
+    const p = cuentasPisoDD(c);
+    const ddRaw = Number(c.drawdown_maximo);
+    if (!p) {
+      if (c.drawdown_maximo !== null && c.drawdown_maximo !== undefined && isFinite(ddRaw) && ddRaw > 0 && !c.tipo_drawdown) {
+        return `<div style="margin-top:12px;font-size:11px;color:var(--gris)">Elegí el tipo de drawdown (⚙) para estimar el saldo mínimo.</div>`;
+      }
+      return '';
+    }
+    const color = cuentasColorMargen(p.pct);
+    return `
+      <div style="margin-top:12px">
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--gris);margin-bottom:5px">
+          <span>Margen de drawdown (estimado)</span>
+          <span style="color:${color}">${cuentasMonto(p.margen)} de ${cuentasMonto(p.dd)} · ${Math.round(p.pct)}%</span>
+        </div>
+        <div style="height:8px;background:#0D0D0D;border:1px solid var(--negro-border);border-radius:6px;overflow:hidden">
+          <div style="height:100%;width:${p.pct}%;background:${color}"></div>
+        </div>
+      </div>`;
+  }
+
   function cuentasBadges(c) {
     const pill = (txt, color) => `<span style="font-size:10px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;padding:2px 8px;border-radius:10px;border:1px solid ${color};color:${color}">${txt}</span>`;
     const fase = c.fase === 'funded' ? pill('Funded', 'var(--verde)') : pill('Evaluación', '#FFD700');
@@ -4871,7 +4927,7 @@
     return cuentasFila('P&L realizado', cuentasMonto(c.pnl_realizado, true), cuentasColor(c.pnl_realizado))
       + cuentasFila('P&L abierto', cuentasMonto(c.pnl_abierto, true), cuentasColor(c.pnl_abierto))
       + cuentasFila('Liquidación neta', cuentasMonto(c.liquidacion_neta))
-      + cuentasFila('Drawdown máximo', ddTxt)
+      + cuentasFila('Drawdown máximo', ddTxt) + cuentasFilasPiso(c)
       + cuentasFila('Posición', c.posicion_abierta ? 'Abierta' : 'Sin posición', c.posicion_abierta ? '#FFD700' : 'var(--gris)');
   }
 
@@ -4892,7 +4948,8 @@
         <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">${cuentasBadges(c)}</div>
         <div style="font-family:'Bebas Neue',sans-serif;font-size:36px;letter-spacing:1px;margin-bottom:8px">${cuentasMonto(c.balance)}</div>
         ${cuentasFilasLive(c)}
-        ${cuentasBarraObjetivo(c)}
+        ${cuentasBarraDrawdown(c)}
+            ${cuentasBarraObjetivo(c)}
       </div>`;
   }
 
@@ -5119,6 +5176,7 @@
             <div style="font-size:11px;color:#666;margin-bottom:12px">${estado} · ${cuentasHace(edad)}${c.conexion ? ' · ' + esc(c.conexion) : ''}</div>
             <div style="font-family:'Bebas Neue',sans-serif;font-size:30px;letter-spacing:1px;margin-bottom:8px">${cuentasMonto(c.balance)}</div>
             ${cuentasFilasLive(c)}
+            ${cuentasBarraDrawdown(c)}
             ${cuentasBarraObjetivo(c)}
           </div>
           <button onclick="abrirDetalleCuenta('${id}')" style="width:100%;margin-top:14px;background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:9px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600">👁 Ver cuenta</button>

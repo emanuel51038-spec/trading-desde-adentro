@@ -4737,9 +4737,10 @@
       if (!silencioso) cont.innerHTML = '<div style="text-align:center;padding:40px;color:#E57373">No se pudieron cargar las cuentas. Probá de nuevo en unos segundos.</div>';
       return;
     }
+    const opsHoy = await cargarOpsHoy(!silencioso);
     if (silencioso && _cuentaEditando) return;
     if (_cuentaDetalle) return;
-    renderCuentas(cont, Array.isArray(r.data) ? r.data : []);
+    renderCuentas(cont, Array.isArray(r.data) ? r.data : [], opsHoy);
     if (!_cuentasTimer) {
       _cuentasTimer = setInterval(() => {
         const sec = document.getElementById('sec-cuentas');
@@ -4863,6 +4864,95 @@
       </div>`;
   }
 
+  /* ── Resultado de hoy ──
+     "Hoy" = la sesión de futuros, que arranca a las 18:00 hora de Nueva York.
+     Sale de las operaciones del journal (con tus comisiones) y del flotante en vivo. */
+  let _opsHoy = [];
+  let _opsHoyTs = 0;
+
+  function cuentasSesionKey(fecha) {
+    const et = new Date(fecha.toLocaleString('en-US', { timeZone: 'America/New_York' }));
+    et.setHours(et.getHours() + 6); // desde las 18:00 ET ya pertenece a la sesión del día siguiente
+    return et.getFullYear() + '-' + String(et.getMonth() + 1).padStart(2, '0') + '-' + String(et.getDate()).padStart(2, '0');
+  }
+
+  async function cargarOpsHoy(forzar) {
+    if (!forzar && (Date.now() - _opsHoyTs) < 30000) return _opsHoy;
+    const uid = sesiónActual.user.id, tk = sesiónActual.access_token;
+    const desde = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+    const [rOps, rCom] = await Promise.all([
+      sbFetch('/rest/v1/operaciones_journal?select=cuenta,pnl,fecha,cantidad,instrumento,es_breakeven&user_id=eq.' + uid + '&fecha=gte.' + encodeURIComponent(desde) + '&order=fecha.desc&limit=1000', {}, tk),
+      sbFetch('/rest/v1/comisiones_journal?select=instrumento,comision_por_contrato&user_id=eq.' + uid, {}, tk)
+    ]);
+    if (rCom.ok && Array.isArray(rCom.data)) {
+      _comisiones = {};
+      rCom.data.forEach(x => { _comisiones[x.instrumento] = Number(x.comision_por_contrato); });
+    }
+    if (rOps.ok && Array.isArray(rOps.data)) {
+      _opsHoy = rOps.data.filter(o => o.pnl !== null);
+      _opsHoyTs = Date.now();
+    }
+    return _opsHoy;
+  }
+
+  function cuentasPanelHoy(cuentas, ops) {
+    if (!cuentas || cuentas.length === 0) return '';
+    const hoy = cuentasSesionKey(new Date());
+    const nuevoTotal = () => ({ neto: 0, n: 0, g: 0, p: 0, be: 0 });
+    const porCuenta = {};
+    cuentas.forEach(c => { porCuenta[c.cuenta] = nuevoTotal(); });
+    const total = nuevoTotal();
+    ops.forEach(o => {
+      if (cuentasSesionKey(new Date(o.fecha)) !== hoy) return;
+      const t = porCuenta[o.cuenta];
+      if (!t) return; // operación de una cuenta que no está en el monitor
+      const n = pnlNeto(o);
+      const esBE = !!o.es_breakeven || n === 0;
+      [t, total].forEach(x => { x.neto += n; x.n++; if (esBE) x.be++; else if (n > 0) x.g++; else x.p++; });
+    });
+
+    const ahora = Date.now();
+    const vivas = cuentas.filter(c => (ahora - new Date(c.actualizado_en).getTime()) < CUENTAS_VIVO_SEG * 1000);
+    const flotante = vivas.reduce((a, c) => a + (Number(c.pnl_abierto) || 0), 0);
+    const conPos = vivas.filter(c => c.posicion_abierta).length;
+
+    const tarjetas =
+      renderFondeoCard('REALIZADO HOY', cuentasMonto(total.neto, true), cuentasColor(total.neto), total.n + (total.n === 1 ? ' trade cerrado' : ' trades cerrados'))
+      + renderFondeoCard('FLOTANTE', vivas.length && conPos ? cuentasMonto(flotante, true) : '—', conPos ? cuentasColor(flotante) : 'var(--blanco)', conPos ? conPos + (conPos === 1 ? ' cuenta con posición' : ' cuentas con posición') : 'sin posiciones')
+      + renderFondeoCard('GANADORAS HOY', String(total.g), 'var(--verde)')
+      + renderFondeoCard('PERDEDORAS HOY', String(total.p), '#E57373')
+      + renderFondeoCard('BREAKEVEN HOY', String(total.be), 'var(--blanco)');
+
+    const thEstilo = 'text-align:left;padding:8px 10px;font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--gris);border-bottom:1px solid var(--negro-border)';
+    const tdEstilo = 'padding:8px 10px;font-size:13px;border-bottom:1px solid var(--negro-border);white-space:nowrap';
+    const filas = cuentas.map(c => {
+      const t = porCuenta[c.cuenta];
+      const viva = (ahora - new Date(c.actualizado_en).getTime()) < CUENTAS_VIVO_SEG * 1000;
+      const flot = viva && c.posicion_abierta ? cuentasMonto(c.pnl_abierto, true) : '—';
+      return `<tr>
+        <td style="${tdEstilo};font-weight:600">${esc(c.cuenta)}</td>
+        <td style="${tdEstilo};text-align:right;font-weight:600;color:${cuentasColor(t.neto)}">${t.n ? cuentasMonto(t.neto, true) : '—'}</td>
+        <td style="${tdEstilo};text-align:right">${t.n}</td>
+        <td style="${tdEstilo};text-align:right"><span style="color:var(--verde)">${t.g}</span> / <span style="color:#E57373">${t.p}</span> / <span style="color:var(--gris)">${t.be}</span></td>
+        <td style="${tdEstilo};text-align:right;color:${viva && c.posicion_abierta ? cuentasColor(c.pnl_abierto) : 'var(--gris)'}">${flot}</td>
+      </tr>`;
+    }).join('');
+
+    return `
+      <div style="font-size:12px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:var(--gris);margin:8px 0 12px">Resultado de hoy</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px">${tarjetas}</div>
+      <div style="background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:8px 10px;margin-bottom:8px;overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse">
+          <thead><tr>
+            <th style="${thEstilo}">Cuenta</th><th style="${thEstilo};text-align:right">Realizado hoy</th><th style="${thEstilo};text-align:right">Trades</th>
+            <th style="${thEstilo};text-align:right">Gan. / Perd. / BE</th><th style="${thEstilo};text-align:right">Flotante</th>
+          </tr></thead>
+          <tbody>${filas}</tbody>
+        </table>
+      </div>
+      <div style="font-size:11px;color:#666;margin-bottom:28px">La sesión cuenta desde las 18:00 hora de Nueva York. El realizado sale de las operaciones del journal, con tus comisiones.</div>`;
+  }
+
   // Estimación del saldo mínimo (piso de drawdown) según el tipo de cuenta:
   // intradía = pico de liquidación neta − DD; EOD = mayor saldo de cierre − DD.
   // Si la cuenta tiene un tope configurado (piso_tope), el piso se detiene ahí; si no, sigue subiendo.
@@ -4931,7 +5021,7 @@
   function cuentasFilasLive(c) {
     const ddm = Number(c.drawdown_maximo);
     const ddTxt = (c.drawdown_maximo === null || c.drawdown_maximo === undefined || !isFinite(ddm) || ddm <= 0) ? 'Sin configurar (⚙)' : cuentasMonto(ddm);
-    return cuentasFila('P&L realizado', cuentasMonto(c.pnl_realizado, true), cuentasColor(c.pnl_realizado))
+    return cuentasFila('Realizado hoy (NT8)', cuentasMonto(c.pnl_realizado, true), cuentasColor(c.pnl_realizado))
       + cuentasFila('P&L abierto', cuentasMonto(c.pnl_abierto, true), cuentasColor(c.pnl_abierto))
       + cuentasFila('Liquidación neta', cuentasMonto(c.liquidacion_neta))
       + cuentasFila('Drawdown máximo', ddTxt) + cuentasFilasPiso(c)
@@ -5112,7 +5202,7 @@
     }
   }
 
-  function renderCuentas(cont, cuentas) {
+  function renderCuentas(cont, cuentas, opsHoy) {
     const ahora = Date.now();
     const info = cuentas.map(c => {
       const edad = ahora - new Date(c.actualizado_en).getTime();
@@ -5233,7 +5323,7 @@
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;margin-bottom:28px">${items.join('')}</div>`;
     };
 
-    cont.innerHTML = header + resumen + grupo('evaluacion', 'Evaluaciones') + grupo('funded', 'Funded');
+    cont.innerHTML = header + resumen + cuentasPanelHoy(cuentas, opsHoy || []) + grupo('evaluacion', 'Evaluaciones') + grupo('funded', 'Funded');
   }
 
   let _fondeosFiltrados = [];

@@ -5220,7 +5220,6 @@
       ? renderFondeoCard('BALANCE TOTAL', cuentasMonto(sumaBalance(cuentas)), 'var(--blanco)')
       : renderFondeoCard('BALANCE FUNDED', cuentasMonto(sumaBalance(cuentasFunded)), 'var(--verde)', txtCuentas(cuentasFunded.length))
         + (cuentasEval.length > 0 ? renderFondeoCard('BALANCE EVALUACIONES', cuentasMonto(sumaBalance(cuentasEval)), 'var(--blanco)', txtCuentas(cuentasEval.length)) : '');
-    const abiertoTotal = cuentas.reduce((a, c) => a + (Number(c.pnl_abierto) || 0), 0);
 
     const header = `
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;flex-wrap:wrap;gap:12px">
@@ -5245,7 +5244,6 @@
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:24px">
         ${renderFondeoCard('CUENTAS', String(cuentas.length), 'var(--blanco)', enVivo + ' en vivo')}
         ${tarjetasBalance}
-        ${renderFondeoCard('P&L ABIERTO TOTAL', cuentasMonto(abiertoTotal, true), cuentasColor(abiertoTotal))}
       </div>`;
 
     const fila = (label, valor, color) => `

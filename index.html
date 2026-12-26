@@ -3613,7 +3613,7 @@
         <div class="licencia-actions">
           <div class="licencia-field-label">Acciones</div>
           ${esActiva && installerUrl
-            ? `<a href="${installerUrl}" class="action-btn primary" target="_blank" rel="noopener noreferrer"><span class="ab-icon">⬇️</span> Descargar ZIP</a>
+            ? `<a href="${installerUrl}" class="action-btn primary" target="_blank" rel="noopener noreferrer" onclick="registrarDescarga('${escAttr(l.producto)}', '${escAttr(version)}')"><span class="ab-icon">⬇️</span> Descargar ZIP</a>
                <p style="font-size:11px;color:#9E9E9E;margin-top:6px;line-height:1.5">📦 Importá el ZIP directamente en NT8: <strong style="color:#ccc">Herramientas → Importar NinjaScript</strong>.</p>`
             : esActiva && !installerUrl
             ? `<div class="action-btn" style="opacity:0.4;cursor:not-allowed"><span class="ab-icon">⬇️</span> Preparando descarga...</div>`
@@ -3640,6 +3640,22 @@
         </div>
       </div>
     </div>`;
+  }
+
+  // Guarda qué versión descargó el usuario (para avisarle cuando haya una nueva)
+  async function registrarDescarga(producto, version) {
+    const userId = sesiónActual?.user?.id;
+    if (!userId) return;
+    try {
+      const r = await sbFetch('/rest/v1/descargas?on_conflict=user_id,producto', {
+        method: 'POST',
+        headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({ user_id: userId, producto, version, descargado_en: new Date().toISOString() })
+      }, sesiónActual.access_token);
+      if (!r.ok) console.warn('No se pudo registrar la descarga', r.status, r.data);
+    } catch (e) {
+      console.warn('No se pudo registrar la descarga', e);
+    }
   }
 
   function renderEmptyState() {

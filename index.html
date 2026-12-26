@@ -3525,9 +3525,10 @@
     const userEmail = sesiónActual.user?.email || '';
 
     // Cargar licencias y config de productos en paralelo
-    const [r, rConfig] = await Promise.all([
+    const [r, rConfig, rDesc] = await Promise.all([
       sbFetch('/rest/v1/licencias?select=*&email=eq.' + userEmail, {}, sesiónActual.access_token),
-      sbFetch('/rest/v1/productos_config?select=*', {}, sesiónActual.access_token)
+      sbFetch('/rest/v1/productos_config?select=*', {}, sesiónActual.access_token),
+      sbFetch('/rest/v1/descargas?select=producto,version&user_id=eq.' + sesiónActual.user.id, {}, sesiónActual.access_token)
     ]);
 
     if (!r.ok || !Array.isArray(r.data)) {
@@ -3542,6 +3543,12 @@
       rConfig.data.forEach(c => { configMap[c.producto] = c; });
     }
 
+    // Última versión descargada por producto
+    const descMap = {};
+    if (rDesc.ok && Array.isArray(rDesc.data)) {
+      rDesc.data.forEach(d => { descMap[d.producto] = d.version; });
+    }
+
     const licencias = r.data;
     if (licencias.length === 0) {
       cont.innerHTML = renderEmptyState();
@@ -3554,7 +3561,9 @@
       zip_url:  configMap[l.producto]?.zip_url  || l.zip_url,
       guia_url: configMap[l.producto]?.guia_url || l.guia_url,
       version:  configMap[l.producto]?.version  || l.version || 'V1.0',
-      config_id: configMap[l.producto]?.id
+      config_id: configMap[l.producto]?.id,
+      // Si no hay descarga registrada, se toma la versión de la compra
+      version_usuario: descMap[l.producto] || l.version || ''
     }));
 
     cont.innerHTML = licenciasConConfig.map(renderLicenciaCard).join('');
@@ -3566,6 +3575,7 @@
     const mac = l.machine_id || '—';
     const version = l.version || 'V1.0';
     const esActiva = l.estado === 'activa';
+    const hayNueva = esActiva && l.version_usuario && esVersionAnterior(l.version_usuario, version);
 
     // Datos por producto
     const esMBA = l.producto === 'ManualBacktestAnalyzer';
@@ -3599,6 +3609,11 @@
         </div>
         <span class="estado-badge estado-${estadoClass}">${estadoLabel}</span>
       </div>
+      ${hayNueva ? `
+      <div style="margin:16px 20px 0;padding:12px 16px;border-radius:8px;background:rgba(255,193,7,0.1);border:1px solid rgba(255,193,7,0.4);color:#FFD54F;font-size:13px;line-height:1.5">
+        🔔 <strong>Hay una versión nueva: ${escAttr(version)}</strong><br>
+        Tu versión: ${escAttr(l.version_usuario)}. Descargá el ZIP e importalo en NT8 para actualizar.
+      </div>` : ''}
       <div class="licencia-card-body">
         <div>
           <div class="licencia-field-label">Dispositivo vinculado</div>
@@ -3653,9 +3668,20 @@
         body: JSON.stringify({ user_id: userId, producto, version, descargado_en: new Date().toISOString() })
       }, sesiónActual.access_token);
       if (!r.ok) console.warn('No se pudo registrar la descarga', r.status, r.data);
+      else cargarHerramientas(); // refresca la tarjeta y quita el aviso
     } catch (e) {
       console.warn('No se pudo registrar la descarga', e);
     }
+  }
+
+  // true si la versión "a" es anterior a "b" (ej: V1.5 < V2.0)
+  function esVersionAnterior(a, b) {
+    const partes = v => String(v).replace(/[^0-9.]/g, '').split('.').map(Number);
+    const x = partes(a), y = partes(b);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+    }
+    return false;
   }
 
   function renderEmptyState() {

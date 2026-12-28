@@ -6866,9 +6866,13 @@
       const d = new Date(o.fecha);
       if (d.getMonth() === _calMes && d.getFullYear() === _calAnio) {
         const key = d.getDate();
-        if (!porDia[key]) porDia[key] = { pnl: 0, trades: 0 };
+        if (!porDia[key]) porDia[key] = { pnl: 0, trades: 0, notas: [] };
         porDia[key].pnl    += pnlNeto(o);
         porDia[key].trades += 1;
+        if (o.notas && !o.notas.startsWith('__')) {
+          const n = pnlNeto(o);
+          porDia[key].notas.push(`${o.instrumento || ''} ${o.direccion || ''} ${n >= 0 ? '+' : '-'}$${Math.abs(n).toFixed(0)}\n${o.notas}`);
+        }
       }
     });
 
@@ -6908,7 +6912,10 @@
         else            { bg = '#0D0D0D'; pnlColor = 'var(--gris)'; }
       }
 
-      html += `<div style="background:${bg};border:1px solid ${esHoy ? 'var(--rojo)' : border};border-radius:8px;padding:6px 4px;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px">
+      const notasDia = info && info.notas.length ? info.notas.join('\n\n') : '';
+
+      html += `<div ${notasDia ? `data-nota="${escAttr(notasDia)}" tabindex="0"` : ''} style="position:relative;${notasDia ? 'cursor:pointer;' : ''}background:${bg};border:1px solid ${esHoy ? 'var(--rojo)' : border};border-radius:8px;padding:6px 4px;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px">
+        ${notasDia ? '<span style="position:absolute;top:3px;right:4px;font-size:9px">📝</span>' : ''}
         <div style="font-size:11px;font-weight:600;color:${esHoy ? 'var(--rojo-bright)' : 'var(--gris-claro)'}">${dia}</div>
         ${info ? `<div style="font-size:10px;font-weight:700;color:${pnlColor}">${pnlTxt}</div>
         <div style="font-size:9px;color:var(--gris)">${info.trades} op${info.trades !== 1 ? 's' : ''}</div>` : ''}
@@ -7312,7 +7319,8 @@
       <td style="padding:12px 16px;font-weight:600;color:${reglasColor}">${reglasStr}</td>
       <td style="padding:12px 16px;color:var(--gris);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${o.emocion && !o.emocion.startsWith('__') ? esc(o.emocion) : '—'}</td>
       <td style="padding:12px 16px;color:var(--gris);white-space:nowrap">
-        ${tieneDetalle ? '<span style="font-size:11px;color:#555">▼ ver</span>' : '<span style="font-size:11px;color:#444">—</span>'}
+        ${tieneDetalle ? '<span class="op-ver" style="font-size:11px;color:#555">▼ ver</span>' : '<span style="font-size:11px;color:#444">—</span>'}
+        ${tieneNotas ? `<button type="button" data-nota="${escAttr(o.notas)}" aria-label="Ver nota" onclick="event.stopPropagation();mostrarNotaTip(this)" style="background:none;border:none;cursor:pointer;font-size:14px;padding:2px 4px;margin-left:6px">📝</button>` : ''}
         <button onclick="event.stopPropagation();abrirEditarOp('${escAttr(o.id)}')" title="Editar" style="background:none;border:1px solid #2A2A2A;color:#666;padding:2px 8px;border-radius:5px;cursor:pointer;font-size:11px;margin-left:6px">✏️</button>
       </td>
     </tr>${tieneDetalle ? `<tr id="${escAttr(rowId)}_det" style="display:none;border-bottom:1px solid #1A1A1A;background:#0A0A0A" data-estrategia="${escAttr(o.estrategia || '')}">
@@ -7323,6 +7331,38 @@
     </tr>` : ''}`;
   }
 
+  /* Globito de notas: tabla y calendario */
+  function mostrarNotaTip(el) {
+    let tip = document.getElementById('notaTip');
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.id = 'notaTip';
+      tip.style.cssText = 'position:fixed;z-index:100000;max-width:min(320px,90vw);max-height:50vh;overflow:hidden;padding:10px 12px;background:#181818;border:1px solid #3A3A3A;border-radius:8px;color:#DDD;font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,0.6)';
+      document.body.appendChild(tip);
+    }
+    tip.textContent = el.dataset.nota;
+    tip.style.display = 'block';
+    const r = el.getBoundingClientRect();
+    const t = tip.getBoundingClientRect();
+    const izq = Math.min(Math.max(8, r.left + r.width / 2 - t.width / 2), window.innerWidth - t.width - 8);
+    let arriba = r.top - t.height - 8;
+    if (arriba < 8) arriba = Math.min(r.bottom + 8, window.innerHeight - t.height - 8);
+    tip.style.left = izq + 'px';
+    tip.style.top = arriba + 'px';
+  }
+
+  function ocultarNotaTip() {
+    const tip = document.getElementById('notaTip');
+    if (tip) tip.style.display = 'none';
+  }
+
+  ['mouseover', 'focusin', 'click'].forEach(ev => document.addEventListener(ev, e => {
+    const el = e.target.closest && e.target.closest('[data-nota]');
+    if (el) mostrarNotaTip(el); else ocultarNotaTip();
+  }));
+  document.addEventListener('scroll', ocultarNotaTip, true);
+  window.addEventListener('hashchange', ocultarNotaTip);
+
   function toggleDetalle(rowId) {
     const det = document.getElementById(rowId + '_det');
     const row = document.getElementById(rowId);
@@ -7330,7 +7370,7 @@
     const visible = det.style.display !== 'none';
     det.style.display = visible ? 'none' : 'table-row';
     // Rotar el indicador
-    const ind = row.querySelector('span');
+    const ind = row.querySelector('.op-ver');
     if (ind) ind.textContent = visible ? '▼ ver' : '▲ cerrar';
   }
 

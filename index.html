@@ -4782,7 +4782,12 @@
     const opsHoy = await cargarOpsHoy(!silencioso);
     if (silencioso && _cuentaEditando) return;
     if (_cuentaDetalle) return;
-    renderCuentas(cont, Array.isArray(r.data) ? r.data : [], opsHoy);
+    let filas = Array.isArray(r.data) ? r.data : [];
+    await cargarOpsSimuladas(filas);
+    filas = cuentasAplicarSimulacion(filas);
+    if (silencioso && _cuentaEditando) return;
+    if (_cuentaDetalle) return;
+    renderCuentas(cont, filas, opsHoy);
     if (!_cuentasTimer) {
       _cuentasTimer = setInterval(() => {
         const sec = document.getElementById('sec-cuentas');
@@ -4868,16 +4873,19 @@
     const obj   = leer('cfgObj_' + id);
     const ddMax = leer('cfgDD_' + id);
     const tope  = leer('cfgTope_' + id);
+    const simChk = document.getElementById('cfgSim_' + id);
+    const sim   = !!(simChk && simChk.checked);
     const fase  = document.getElementById('cfgFase_' + id).value === 'funded' ? 'funded' : 'evaluacion';
     const tipoSel = document.getElementById('cfgTipo_' + id).value;
     const tipo  = (tipoSel === 'eod' || tipoSel === 'intradia') ? tipoSel : null;
     if (Number.isNaN(saldo) || Number.isNaN(obj) || Number.isNaN(ddMax) || Number.isNaN(tope)) { msg.textContent = 'Ingresá números válidos (sin signo negativo).'; return; }
     if (obj !== null && obj > 0 && saldo === null) { msg.textContent = 'Para ver el progreso, cargá también el saldo inicial.'; return; }
+    if (sim && saldo === null) { msg.textContent = 'Para una cuenta de backtest, cargá el saldo inicial.'; return; }
     msg.textContent = 'Guardando...';
     const r = await sbFetch('/rest/v1/cuentas_estado?id=eq.' + encodeURIComponent(id), {
       method: 'PATCH',
       headers: { 'Prefer': 'return=minimal' },
-      body: JSON.stringify({ saldo_inicial: saldo, objetivo_ganancia: obj, fase: fase, tipo_drawdown: tipo, drawdown_maximo: ddMax, piso_tope: tope })
+      body: JSON.stringify({ saldo_inicial: saldo, objetivo_ganancia: obj, fase: fase, tipo_drawdown: tipo, drawdown_maximo: ddMax, piso_tope: tope, saldo_desde_journal: sim })
     }, sesiónActual.access_token);
     if (!r.ok) { msg.textContent = 'No se pudo guardar. Probá de nuevo.'; return; }
     _cuentaEditando = null;
@@ -4998,6 +5006,72 @@
   // Estimación del saldo mínimo (piso de drawdown) según el tipo de cuenta:
   // intradía = pico de liquidación neta − DD; EOD = mayor saldo de cierre − DD.
   // Si la cuenta tiene un tope configurado (piso_tope), el piso se detiene ahí; si no, sigue subiendo.
+  /* ── Cuentas de backtest (playback): el saldo se calcula desde el journal ──
+     NinjaTrader reinicia la cuenta en su saldo inicial cada vez que cambia el día del playback;
+     por eso, en estas cuentas el saldo = saldo inicial + P&L neto de las operaciones del journal. */
+  let _simOps = {}; // cuenta -> operaciones de la cuenta de backtest (de más vieja a más nueva)
+
+  async function cargarOpsSimuladas(rows) {
+    const sims = (rows || []).filter(c => c.saldo_desde_journal === true);
+    if (sims.length === 0) return;
+    const uid = sesiónActual.user.id, tk = sesiónActual.access_token;
+    const lista = sims.map(c => '"' + String(c.cuenta).replace(/"/g, '') + '"').join(',');
+    const r = await sbFetch('/rest/v1/operaciones_journal?select=cuenta,pnl,fecha,cantidad,instrumento,es_breakeven&user_id=eq.' + uid
+      + '&cuenta=in.(' + encodeURIComponent(lista) + ')&order=fecha.asc&limit=1000', {}, tk);
+    if (!r.ok || !Array.isArray(r.data)) return;
+    sims.forEach(c => { _simOps[c.cuenta] = []; });
+    r.data.filter(o => o.pnl !== null).forEach(o => { if (_simOps[o.cuenta]) _simOps[o.cuenta].push(o); });
+  }
+
+  function cuentasAplicarSimulacion(rows) {
+    return rows.map(c => {
+      if (c.saldo_desde_journal !== true) return c;
+      const baseRaw = Number(c.saldo_inicial);
+      if (c.saldo_inicial === null || c.saldo_inicial === undefined || !isFinite(baseRaw)) {
+        return Object.assign({}, c, { _simSinSaldo: true });
+      }
+      const ops = _simOps[c.cuenta] || [];
+      let saldo = baseRaw, picoIntra = baseRaw, picoCierre = baseRaw, diaAnt = null;
+      ops.forEach(o => {
+        const k = cuentasSesionKey(new Date(o.fecha));
+        if (diaAnt !== null && k !== diaAnt) picoCierre = Math.max(picoCierre, saldo); // cerró el día anterior
+        diaAnt = k;
+        saldo += pnlNeto(o);
+        picoIntra = Math.max(picoIntra, saldo);
+      });
+      if (diaAnt !== null && diaAnt < cuentasSesionKey(new Date())) picoCierre = Math.max(picoCierre, saldo);
+      const liq = saldo + (Number(c.pnl_abierto) || 0);
+      return Object.assign({}, c, {
+        balance: saldo,
+        liquidacion_neta: liq,
+        pico_liquidacion: Math.max(picoIntra, liq),
+        pico_cierre: picoCierre,
+        _sim: true
+      });
+    });
+  }
+
+  async function reiniciarSimulacion(id) {
+    const c = _cuentasCache[id];
+    if (!c || c.saldo_desde_journal !== true) return;
+    const n = (_simOps[c.cuenta] || []).length;
+    const aviso = '¿Reiniciar la simulación de ' + c.cuenta + '?\n\nSe van a borrar ' + n + ' operaciones de esta cuenta del journal. '
+      + 'No se puede deshacer, y también desaparecen de las métricas de tu journal.\n\nEl saldo vuelve al saldo inicial.';
+    if (!confirm(aviso)) return;
+    const uid = sesiónActual.user.id, tk = sesiónActual.access_token;
+    const r = await sbFetch('/rest/v1/operaciones_journal?user_id=eq.' + uid + '&cuenta=eq.' + encodeURIComponent(c.cuenta),
+      { method: 'DELETE', headers: { 'Prefer': 'return=representation' } }, tk);
+    if (!r.ok) { alert('No se pudo reiniciar la simulación. Probá de nuevo.'); return; }
+    const borradas = Array.isArray(r.data) ? r.data.length : 0;
+    if (n > 0 && borradas === 0) { alert('No se borró ninguna operación (puede faltar un permiso en la base de datos).'); return; }
+    _simOps[c.cuenta] = [];
+    _opsHoyTs = 0; // fuerza recargar "Resultado de hoy"
+    _cuentaDetalle = null;
+    destruirChartsDetalle();
+    await cargarCuentas();
+    alert('Listo: se borraron ' + borradas + ' operaciones. La cuenta quedó lista para una simulación nueva.');
+  }
+
   function cuentasPisoDD(c) {
     const dd = Number(c.drawdown_maximo);
     if (c.drawdown_maximo === null || c.drawdown_maximo === undefined || !isFinite(dd) || dd <= 0) return null;
@@ -5031,6 +5105,9 @@
   }
 
   function cuentasBarraDrawdown(c) {
+    if (c._simSinSaldo) {
+      return `<div style="margin-top:12px;font-size:11px;color:var(--gris)">Cuenta de backtest: cargá el saldo inicial (⚙) para calcular su saldo desde el journal.</div>`;
+    }
     const p = cuentasPisoDD(c);
     const ddRaw = Number(c.drawdown_maximo);
     if (!p) {
@@ -5057,7 +5134,8 @@
     const fase = c.fase === 'funded' ? pill('Funded', 'var(--verde)') : pill('Evaluación', '#FFD700');
     const tipo = c.tipo_drawdown === 'eod' ? pill('DD EOD', 'var(--gris)')
       : (c.tipo_drawdown === 'intradia' ? pill('DD intradía', 'var(--gris)') : '');
-    return fase + tipo;
+    const sim = c.saldo_desde_journal === true ? pill('Backtest', '#64B5F6') : '';
+    return fase + tipo + sim;
   }
 
   function cuentasFilasLive(c) {
@@ -5099,8 +5177,11 @@
     if (!box) return;
     const r = await sbFetch('/rest/v1/cuentas_estado?select=*&id=eq.' + encodeURIComponent(id), {}, sesiónActual.access_token);
     if (!r.ok || !Array.isArray(r.data) || !r.data[0] || _cuentaDetalle !== id) return;
-    _cuentasCache[id] = r.data[0];
-    box.innerHTML = renderDetalleLive(r.data[0]);
+    await cargarOpsSimuladas([r.data[0]]);
+    if (_cuentaDetalle !== id) return;
+    const fila = cuentasAplicarSimulacion([r.data[0]])[0];
+    _cuentasCache[id] = fila;
+    box.innerHTML = renderDetalleLive(fila);
   }
 
   function cerrarDetalleCuenta() {
@@ -5140,7 +5221,10 @@
     if (rCom.ok && Array.isArray(rCom.data)) rCom.data.forEach(x => { _comisiones[x.instrumento] = Number(x.comision_por_contrato); });
     const ops = rOps.data.filter(o => o.pnl !== null);
 
-    const volver = `<button onclick="cerrarDetalleCuenta()" style="background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px;margin-bottom:16px">← Volver a cuentas</button>`;
+    const volver = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:16px">
+      <button onclick="cerrarDetalleCuenta()" style="background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px">← Volver a cuentas</button>
+      ${c.saldo_desde_journal === true ? `<button onclick="reiniciarSimulacion('${esc(c.id)}')" style="background:transparent;color:#E57373;border:1px solid #E57373;padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px">↺ Reiniciar simulación</button>` : ''}
+    </div>`;
     const titulo = `
       <h2 style="font-family:'Bebas Neue',sans-serif;font-size:28px;letter-spacing:2px;margin-bottom:4px;word-break:break-all">${esc(c.cuenta)}</h2>
       <p style="font-size:13px;color:var(--gris);margin-bottom:20px">Estado en vivo y métricas de las operaciones registradas en esta cuenta.</p>`;
@@ -5342,6 +5426,10 @@
             <input id="cfgDD_${id}" type="text" inputmode="decimal" value="${(c.drawdown_maximo === null || c.drawdown_maximo === undefined) ? '' : Number(c.drawdown_maximo)}" placeholder="Ej: 1500" style="${inputEstilo};margin-bottom:10px">
             <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Tope del saldo mínimo ($, opcional)</label>
             <input id="cfgTope_${id}" type="text" inputmode="decimal" value="${(c.piso_tope === null || c.piso_tope === undefined) ? '' : Number(c.piso_tope)}" placeholder="Ej: 25100 (vacío = sigue subiendo)" style="${inputEstilo};margin-bottom:10px">
+            <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--gris);margin-bottom:12px;cursor:pointer">
+              <input id="cfgSim_${id}" type="checkbox" ${c.saldo_desde_journal === true ? 'checked' : ''} style="margin-top:2px">
+              <span>Cuenta de backtest (playback): calcular el saldo desde las operaciones del journal</span>
+            </label>
             <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Saldo inicial ($)</label>
             <input id="cfgSaldo_${id}" type="text" inputmode="decimal" value="${valSaldo}" placeholder="Ej: 25000" style="${inputEstilo};margin-bottom:10px">
             <label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">Objetivo de ganancia ($, opcional)</label>

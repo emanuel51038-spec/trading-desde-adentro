@@ -4750,6 +4750,8 @@
   let _cuentasTimer = null;
   let _cuentaEditando = null; // id de la cuenta con el formulario de objetivo abierto
   let _cuentaDetalle = null;  // id de la cuenta cuyo detalle está abierto
+  let _cuentasAyudaAbierta = false; // el texto de ayuda del backtest sigue abierto aunque la pantalla se refresque
+  function cuentasAyudaToggle(el) { _cuentasAyudaAbierta = !!el.open; }
   let _cuentasCache = {};     // id -> última fila conocida de cuentas_estado
   let _detalleCharts = [];    // gráficos Chart.js del detalle (para destruirlos al salir)
   const CUENTAS_VIVO_SEG = 120; // más de 2 min sin datos = sin conexión
@@ -5352,7 +5354,7 @@
         <div>
           <h2 style="font-family:'Bebas Neue',sans-serif;font-size:28px;letter-spacing:2px;margin-bottom:4px">MONITOR DE CUENTAS</h2>
           <p style="font-size:13px;color:var(--gris)">Estado de tus cuentas, enviado desde NinjaTrader cada 30 segundos.</p>
-          <details style="margin-top:10px;max-width:640px">
+          <details ${_cuentasAyudaAbierta ? 'open' : ''} ontoggle="cuentasAyudaToggle(this)" style="margin-top:10px;max-width:640px">
             <summary style="cursor:pointer;font-size:13px;font-weight:600;color:#64B5F6;list-style:none">💡 Cómo simular una evaluación con el Market Replay (backtest)</summary>
             <div style="margin-top:10px;padding:14px 16px;background:var(--negro-card);border:1px solid var(--negro-border);border-radius:12px;font-size:13px;line-height:1.6;color:var(--gris)">
               <p style="margin-bottom:8px">Con el Market Replay, NinjaTrader reinicia la cuenta de playback en su saldo inicial cada vez que cambia el día, y así no se puede simular una evaluación. Para eso sirve el modo <strong style="color:var(--blanco)">cuenta de backtest</strong>: el saldo se calcula desde las operaciones de tu journal, que no se pierden.</p>

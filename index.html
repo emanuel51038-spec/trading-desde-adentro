@@ -5352,6 +5352,20 @@
         <div>
           <h2 style="font-family:'Bebas Neue',sans-serif;font-size:28px;letter-spacing:2px;margin-bottom:4px">MONITOR DE CUENTAS</h2>
           <p style="font-size:13px;color:var(--gris)">Estado de tus cuentas, enviado desde NinjaTrader cada 30 segundos.</p>
+          <details style="margin-top:10px;max-width:640px">
+            <summary style="cursor:pointer;font-size:13px;font-weight:600;color:#64B5F6;list-style:none">💡 Cómo simular una evaluación con el Market Replay (backtest)</summary>
+            <div style="margin-top:10px;padding:14px 16px;background:var(--negro-card);border:1px solid var(--negro-border);border-radius:12px;font-size:13px;line-height:1.6;color:var(--gris)">
+              <p style="margin-bottom:8px">Con el Market Replay, NinjaTrader reinicia la cuenta de playback en su saldo inicial cada vez que cambia el día, y así no se puede simular una evaluación. Para eso sirve el modo <strong style="color:var(--blanco)">cuenta de backtest</strong>: el saldo se calcula desde las operaciones de tu journal, que no se pierden.</p>
+              <ol style="margin:0 0 8px 18px;padding:0">
+                <li>En el add-on, monitoreá tu cuenta de playback (por ejemplo Playback101).</li>
+                <li>Acá, tocá el <strong style="color:var(--blanco)">⚙</strong> de esa cuenta y tildá <em>"Cuenta de backtest"</em>.</li>
+                <li>Cargá el <strong style="color:var(--blanco)">saldo inicial</strong>, el <strong style="color:var(--blanco)">tipo de drawdown</strong> (EOD o intradía) y el <strong style="color:var(--blanco)">drawdown máximo</strong> de la evaluación que querés simular. Si querés una meta, cargá el <strong style="color:var(--blanco)">objetivo de ganancia</strong> (lo que querés ganar, no el saldo final).</li>
+                <li>Operá en el playback. La tarjeta muestra el saldo acumulado, el saldo mínimo estimado, el margen de drawdown y la barra del objetivo.</li>
+                <li>Para empezar otra simulación: <strong style="color:var(--blanco)">Ver cuenta → ↺ Reiniciar simulación</strong>. Esto borra de tu journal las operaciones de esa cuenta.</li>
+              </ol>
+              <p style="font-size:12px;margin:0">Aclaraciones: los días se toman según la fecha en que se registró cada operación (no la fecha simulada del replay), y el pico intradía solo cuenta operaciones cerradas.</p>
+            </div>
+          </details>
         </div>
         <button onclick="cargarCuentas()" style="background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:10px 18px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600">↻ Actualizar</button>
       </div>`;

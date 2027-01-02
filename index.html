@@ -4390,7 +4390,7 @@
     _comisiones = {};
     if (rCom.ok && Array.isArray(rCom.data)) rCom.data.forEach(c => { _comisiones[c.instrumento] = Number(c.comision_por_contrato); });
 
-    _todasLasOps = sinSim(r.data).filter(o => o.pnl !== null);
+    _todasLasOps = r.data.filter(o => o.pnl !== null);
     _opsFiltradas = _todasLasOps;
     const ops = _todasLasOps;
 
@@ -5594,8 +5594,7 @@
 
   /* ── Simulaciones (tabla simulaciones) ── */
   let _simTimer = null;
-  function simEsCuentaSim(nombre) { return /^(playback|sim)/i.test(String(nombre || '')); }
-  function sinSim(ops) { return ops.filter(o => !simEsCuentaSim(o.cuenta)); }
+  const simEsCuentaSim = nombre => /^(playback|sim)/i.test(String(nombre || ''));
   const simCard = 'background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:18px 20px';
 
   // Recorre los trades en orden y corta en el primer resultado definitivo
@@ -8052,7 +8051,7 @@
 
     _comisiones = {};
     if (rCom.ok && Array.isArray(rCom.data)) rCom.data.forEach(c => { _comisiones[c.instrumento] = Number(c.comision_por_contrato); });
-    _todasLasOps = sinSim(r.data).filter(o => o.pnl !== null);
+    _todasLasOps = r.data.filter(o => o.pnl !== null);
     _opsFiltradas = _todasLasOps;
 
     // Si no se pudo verificar la licencia, queda bloqueado
@@ -9165,7 +9164,7 @@
     for (let off = 0; off < 50000; off += 1000) {
       const r = await sbFetch('/rest/v1/operaciones_journal?select=*&user_id=eq.' + uid + '&order=fecha.desc&limit=1000&offset=' + off, {}, tk);
       if (!r.ok || !Array.isArray(r.data)) return off === 0 ? null : todas;
-      todas.push(...sinSim(r.data));
+      todas.push(...r.data);
       if (r.data.length < 1000) break;
     }
     return todas;
@@ -9425,9 +9424,8 @@
   async function _mixiActualizar() {
     if (typeof sesiónActual === 'undefined' || !sesiónActual || !sesiónActual.user) return;
     const uid = sesiónActual.user.id, tk = sesiónActual.access_token;
-    const r = await sbFetch('/rest/v1/operaciones_journal?select=id,cuenta,pnl,fecha,es_breakeven&user_id=eq.' + uid + '&order=fecha.desc&limit=1000', {}, tk);
+    const r = await sbFetch('/rest/v1/operaciones_journal?select=id,pnl,fecha,es_breakeven&user_id=eq.' + uid + '&order=fecha.desc&limit=1000', {}, tk);
     if (!r.ok || !Array.isArray(r.data)) return;
-    r.data = sinSim(r.data);
     const firma = r.data.length + '|' + r.data.map(o => o.id + ':' + o.pnl + ':' + o.es_breakeven).join(',');
     if (firma === _mixiFirma && Date.now() - _mixiCargaTs < 300000) return;
     const prev = { d: _mixiD, s: _mixiSinOps, o: _mixiOpsPorClave, b: _mixiBtPorClave };
@@ -9799,12 +9797,11 @@
   ══════════════════════ */
 
   async function exportarHistorialJournal() {
-    let { data, error } = await sbFetch(
+    const { data, error } = await sbFetch(
       '/rest/v1/operaciones_journal?select=*&order=fecha.desc',
       { method: 'GET' },
       sesiónActual.access_token
     );
-    if (Array.isArray(data)) data = sinSim(data);
     if (error || !data || data.length === 0) {
       alert('No hay operaciones para exportar.');
       return;
@@ -10028,7 +10025,7 @@
     const cont = document.getElementById('journalContainer');
     cont.innerHTML = '<div style="text-align:center;padding:40px;color:var(--gris)"><span class="spinner"></span> Eliminando operaciones...</div>';
 
-    const r = await sbFetch('/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id + '&or=(cuenta.is.null,and(cuenta.not.ilike.playback*,cuenta.not.ilike.sim*))', { method: 'DELETE' }, sesiónActual.access_token);
+    const r = await sbFetch('/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id, { method: 'DELETE' }, sesiónActual.access_token);
     if (r.ok) {
       _todasLasOps = [];
       _opsFiltradas = [];
@@ -12033,7 +12030,7 @@
     const estrategias     = estRes.ok && Array.isArray(estRes.data) ? estRes.data : [];
     const reglasGenerales = rgRes.ok && Array.isArray(rgRes.data) && rgRes.data.length > 0 ? (rgRes.data[0].reglas || []) : [];
     const cuentasUnicas   = cuentasRes.ok && Array.isArray(cuentasRes.data)
-      ? [...new Set(sinSim(cuentasRes.data).map(o => o.cuenta).filter(Boolean))].sort()
+      ? [...new Set(cuentasRes.data.map(o => o.cuenta).filter(Boolean))].sort()
       : [];
     _editStrategias = estrategias;
 
@@ -12984,12 +12981,10 @@
     let url = `/rest/v1/operaciones_journal?user_id=eq.${userId}&select=fecha,pnl,instrumento,direccion,estrategia,cuenta,origen,cantidad,es_breakeven&order=fecha.desc`;
     if (pCuenta) url += `&cuenta=eq.${encodeURIComponent(pCuenta)}`;
     const r = await sbFetch(url, {}, sesiónActual.access_token);
-    if (r.ok && Array.isArray(r.data)) return { ok: true, data: sinSim(r.data).filter(o => o.origen !== 'manual') };
+    if (r.ok && Array.isArray(r.data)) return { ok: true, data: r.data.filter(o => o.origen !== 'manual') };
     let url2 = `/rest/v1/operaciones_journal?user_id=eq.${userId}&select=fecha,pnl,instrumento,direccion,estrategia,cuenta,cantidad,es_breakeven&order=fecha.desc`;
     if (pCuenta) url2 += `&cuenta=eq.${encodeURIComponent(pCuenta)}`;
-    const r2 = await sbFetch(url2, {}, sesiónActual.access_token);
-    if (r2.ok && Array.isArray(r2.data)) r2.data = sinSim(r2.data);
-    return r2;
+    return sbFetch(url2, {}, sesiónActual.access_token);
   }
 
   let _perfilCompletoUserId = null;
@@ -13105,7 +13100,7 @@
       {}, sesiónActual.access_token
     );
     const allOps = (rCuentasFallback.ok && Array.isArray(rCuentasFallback.data)) ? rCuentasFallback.data : [];
-    const cuentas = [...new Set(sinSim(allOps).map(o => o.cuenta).filter(Boolean))].sort();
+    const cuentas = [...new Set(allOps.map(o => o.cuenta).filter(Boolean))].sort();
 
     const p = _comPerfilPublico || {};
     const cuentaActual = p.cuenta_compartir || '';
@@ -13193,16 +13188,15 @@
     const msg = document.getElementById('configPerfilMsg');
 
     // Calcular stats del journal (filtradas por cuenta si se eligió una)
-    let opsUrl = '/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id + '&select=pnl,cuenta&origen=neq.manual';
+    let opsUrl = '/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id + '&select=pnl&origen=neq.manual';
     if (cuenta_compartir) opsUrl += '&cuenta=eq.' + encodeURIComponent(cuenta_compartir);
     const rOps = await sbFetch(opsUrl, {}, sesiónActual.access_token);
     // fallback sin filtro de origen si falla
     const rOpsFb = (!rOps.ok || !rOps.data?.length)
-      ? await sbFetch('/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id + '&select=pnl,cuenta' + (cuenta_compartir ? '&cuenta=eq.' + encodeURIComponent(cuenta_compartir) : ''), {}, sesiónActual.access_token)
+      ? await sbFetch('/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id + '&select=pnl' + (cuenta_compartir ? '&cuenta=eq.' + encodeURIComponent(cuenta_compartir) : ''), {}, sesiónActual.access_token)
       : null;
-    let opsData = (rOps.ok && Array.isArray(rOps.data) && rOps.data.length > 0) ? rOps.data
+    const opsData = (rOps.ok && Array.isArray(rOps.data) && rOps.data.length > 0) ? rOps.data
                   : (rOpsFb?.ok && Array.isArray(rOpsFb.data)) ? rOpsFb.data : [];
-    opsData = sinSim(opsData);
 
     let winrate = null, pnl_promedio = null;
     if (opsData.length > 0) {

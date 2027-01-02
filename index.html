@@ -1788,6 +1788,7 @@
           <button class="panel-nav-dropdown-item" onclick="switchPanelTab('cuentas', document.getElementById('tabMiTrading'))">📡 Monitor de Cuentas</button>
         </div>
       </div>
+      <button class="panel-nav-btn" id="tabSimulador" onclick="switchPanelTab('simulador', this)">🎯 Simulador de Fondeo</button>
       <button class="panel-nav-btn" id="tabInversiones" onclick="switchPanelTab('inversiones', this)">💰 Mis Inversiones</button>
       <button class="panel-nav-btn" id="tabAfiliados" onclick="switchPanelTab('afiliados', this)">🤝 Panel del Afiliado</button>
       <div class="panel-nav-dropdown" id="navComunidad">
@@ -1849,6 +1850,11 @@
       <!-- Sección: Monitor de Cuentas -->
       <div class="panel-section" id="sec-cuentas">
         <div id="cuentasContainer"></div>
+      </div>
+
+      <!-- Sección: Simulador de Fondeo -->
+      <div class="panel-section" id="sec-simulador">
+        <div id="simuladorContainer"></div>
       </div>
 
       <!-- Sección: Mis Inversiones -->
@@ -2317,6 +2323,7 @@
     if (sec === 'fondeos') cargarFondeos();
     if (sec === 'cuentas') cargarCuentas(); else detenerRefrescoCuentas();
     if (sec === 'inversiones') cargarInversiones();
+    if (sec === 'simulador') cargarSimulador();
     if (sec === 'afiliados') cargarAfiliados();
     if (sec === 'comunidad') cargarComunidad();
     if (sec === 'operativagrabada') cargarOperativaGrabada();
@@ -2331,7 +2338,7 @@
      RUTAS (URL con #hash)
      #landing · #login · #registro · #panel/<seccion>
   ══════════════════════ */
-  const SECCIONES_RUTEABLES = ['herramientas','historial','tienda','recursos','journal','fondeos','cuentas','inversiones','afiliados','comunidad','operativagrabada','postmercado','mensajes','admin'];
+  const SECCIONES_RUTEABLES = ['herramientas','historial','tienda','recursos','journal','fondeos','cuentas','simulador','inversiones','afiliados','comunidad','operativagrabada','postmercado','mensajes','admin'];
   let _rutaDesdeHash = false;
 
   function actualizarHash(ruta) {
@@ -5468,6 +5475,131 @@
     };
 
     cont.innerHTML = header + resumen + cuentasPanelHoy(cuentas, opsHoy || []) + grupo('evaluacion', 'Evaluaciones') + grupo('funded', 'Funded');
+  }
+
+  /* ══════════════════════
+     SIMULADOR DE FONDEO — plantillas de reglas (tabla sim_plantillas)
+  ══════════════════════ */
+  let _simPlantillas = [];
+  const SIM_DD = { estatico: 'Estático', eod: 'EOD (al cierre)', intradia: 'Intradía' };
+  const SIM_INPUT = "width:100%;background:#0D0D0D;border:1px solid #1E1E1E;color:var(--blanco);padding:8px 12px;border-radius:8px;font-size:13px;font-family:'DM Sans',sans-serif;box-sizing:border-box";
+  const SIM_BTN = "background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600";
+
+  async function cargarSimulador() {
+    const cont = document.getElementById('simuladorContainer');
+    if (!cont || !sesiónActual) return;
+    cont.innerHTML = '<div style="text-align:center;padding:40px;color:var(--gris)"><span class="spinner"></span> Cargando simulador...</div>';
+    const r = await sbFetch('/rest/v1/sim_plantillas?select=*&user_id=eq.' + sesiónActual.user.id + '&order=nombre.asc', {}, sesiónActual.access_token);
+    if (!r.ok) {
+      cont.innerHTML = '<div style="text-align:center;padding:40px;color:#E57373">No se pudieron cargar las plantillas. Probá de nuevo en unos segundos.</div>';
+      return;
+    }
+    _simPlantillas = Array.isArray(r.data) ? r.data : [];
+    simRender();
+  }
+
+  function simRender() {
+    const tarjetas = _simPlantillas.map(p => `
+      <div style="background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:18px 20px">
+        <div style="font-weight:700;font-size:15px;margin-bottom:10px">${esc(p.nombre)}</div>
+        ${[
+          ['Tamaño de cuenta', cuentasMonto(p.tamano)],
+          ['Objetivo', cuentasMonto(p.objetivo)],
+          ['Tipo de drawdown', SIM_DD[p.dd_tipo]],
+          ['Drawdown máximo', cuentasMonto(p.dd_maximo)],
+          ['Pérdida diaria', p.perdida_diaria === null ? 'No tiene' : cuentasMonto(p.perdida_diaria) + (p.perdida_diaria_accion === 'quema' ? ' · quema la cuenta' : ' · bloquea el día')],
+          ['Consistencia', p.consistencia_pct === null ? 'No tiene' : Number(p.consistencia_pct) + '%']
+        ].map(([l, v]) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:13px"><span style="color:var(--gris)">${l}</span><span style="font-weight:600;text-align:right">${v}</span></div>`).join('')}
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button style="${SIM_BTN}" onclick="simFormulario('${esc(p.id)}')">Editar</button>
+          <button style="${SIM_BTN};color:#E57373" onclick="simBorrar('${esc(p.id)}')">Borrar</button>
+        </div>
+      </div>`).join('');
+
+    document.getElementById('simuladorContainer').innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px">
+        <div>
+          <h2 style="font-family:'Bebas Neue',sans-serif;font-size:28px;letter-spacing:2px;margin-bottom:4px">SIMULADOR DE FONDEO</h2>
+          <p style="font-size:13px;color:var(--gris)">Guardá las reglas de cada empresa como plantilla.</p>
+        </div>
+        <button onclick="simFormulario()" style="${SIM_BTN};background:var(--rojo);border:none">+ Nueva plantilla</button>
+      </div>
+      <div id="simForm"></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px">
+        ${tarjetas || '<div style="color:var(--gris);font-size:13px">Todavía no tenés plantillas.</div>'}
+      </div>`;
+  }
+
+  function simFormulario(id) {
+    const p = _simPlantillas.find(x => x.id === id) || {};
+    const val = v => (v === null || v === undefined) ? '' : Number(v);
+    const campo = (label, html) => `<div><label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">${label}</label>${html}</div>`;
+    const num = (idc, v, ej) => `<input id="${idc}" type="text" inputmode="decimal" value="${val(v)}" placeholder="${ej}" style="${SIM_INPUT}">`;
+    const opciones = (obj, sel) => Object.entries(obj).map(([k, t]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${t}</option>`).join('');
+    const box = document.getElementById('simForm');
+    box.innerHTML = `
+      <div style="background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:20px;margin-bottom:20px">
+        <div style="font-weight:700;margin-bottom:14px">${p.id ? 'Editar plantilla' : 'Nueva plantilla'}</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">
+          ${campo('Nombre', `<input id="simNombre" type="text" maxlength="60" value="${esc(p.nombre || '')}" placeholder="Ej: Lucid 50K Flex" style="${SIM_INPUT}">`)}
+          ${campo('Tamaño de cuenta ($)', num('simTamano', p.tamano, 'Ej: 50000'))}
+          ${campo('Objetivo de ganancia ($)', num('simObjetivo', p.objetivo, 'Ej: 3000'))}
+          ${campo('Tipo de drawdown', `<select id="simDdTipo" style="${SIM_INPUT}">${opciones(SIM_DD, p.dd_tipo || 'eod')}</select>`)}
+          ${campo('Drawdown máximo ($)', num('simDd', p.dd_maximo, 'Ej: 2000'))}
+          ${campo('Tope del saldo mínimo ($, opcional)', num('simTope', p.dd_tope, 'Ej: 50100'))}
+          ${campo('Pérdida diaria ($, opcional)', num('simDiaria', p.perdida_diaria, 'Vacío = no tiene'))}
+          ${campo('Al tocar la pérdida diaria', `<select id="simAccion" style="${SIM_INPUT}">${opciones({ bloquea_dia: 'Bloquea el día', quema: 'Quema la cuenta' }, p.perdida_diaria_accion || 'bloquea_dia')}</select>`)}
+          ${campo('Consistencia (%, opcional)', num('simCons', p.consistencia_pct, 'Ej: 40'))}
+        </div>
+        <div id="simMsg" style="font-size:12px;color:#E57373;min-height:16px;margin:10px 0"></div>
+        <div style="display:flex;gap:8px">
+          <button id="simGuardarBtn" onclick="simGuardar('${p.id ? esc(p.id) : ''}')" style="${SIM_BTN};background:var(--rojo);border:none">Guardar</button>
+          <button onclick="document.getElementById('simForm').innerHTML=''" style="${SIM_BTN}">Cancelar</button>
+        </div>
+      </div>`;
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  // Acepta "50000", "50.000" o "1.500,50". Vacío = null; texto inválido = NaN
+  function simNumero(id) {
+    let t = document.getElementById(id).value.replace(/[$\s]/g, '');
+    if (t === '') return null;
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g, '');
+    return Number(t.replace(',', '.'));
+  }
+
+  async function simGuardar(id) {
+    const msg = document.getElementById('simMsg');
+    const d = {
+      nombre: document.getElementById('simNombre').value.trim(),
+      tamano: simNumero('simTamano'),
+      objetivo: simNumero('simObjetivo'),
+      dd_tipo: document.getElementById('simDdTipo').value,
+      dd_maximo: simNumero('simDd'),
+      dd_tope: simNumero('simTope'),
+      perdida_diaria: simNumero('simDiaria'),
+      consistencia_pct: simNumero('simCons')
+    };
+    d.perdida_diaria_accion = d.perdida_diaria === null ? null : document.getElementById('simAccion').value;
+    const positivo = v => Number.isFinite(v) && v > 0;
+    const opcional = v => v === null || positivo(v);
+    if (!d.nombre) { msg.textContent = 'Poné un nombre.'; return; }
+    if (![d.tamano, d.objetivo, d.dd_maximo].every(positivo)) { msg.textContent = 'Completá tamaño, objetivo y drawdown máximo con números mayores a 0.'; return; }
+    if (![d.dd_tope, d.perdida_diaria, d.consistencia_pct].every(opcional) || d.consistencia_pct > 100) { msg.textContent = 'Revisá los campos opcionales (la consistencia va de 1 a 100).'; return; }
+    const btn = document.getElementById('simGuardarBtn');
+    btn.disabled = true;
+    const url = '/rest/v1/sim_plantillas' + (id ? '?id=eq.' + encodeURIComponent(id) : '');
+    const r = await sbFetch(url, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(d) }, sesiónActual.access_token);
+    if (!r.ok) { btn.disabled = false; msg.textContent = 'No se pudo guardar. Probá de nuevo.'; return; }
+    cargarSimulador();
+  }
+
+  async function simBorrar(id) {
+    const p = _simPlantillas.find(x => x.id === id);
+    if (!p || !confirm('¿Borrar la plantilla "' + p.nombre + '"?')) return;
+    const r = await sbFetch('/rest/v1/sim_plantillas?id=eq.' + encodeURIComponent(id), { method: 'DELETE' }, sesiónActual.access_token);
+    if (!r.ok) { alert('No se pudo borrar. Probá de nuevo.'); return; }
+    cargarSimulador();
   }
 
   let _fondeosFiltrados = [];

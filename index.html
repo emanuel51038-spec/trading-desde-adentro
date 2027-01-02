@@ -1788,7 +1788,6 @@
           <button class="panel-nav-dropdown-item" onclick="switchPanelTab('cuentas', document.getElementById('tabMiTrading'))">📡 Monitor de Cuentas</button>
         </div>
       </div>
-      <button class="panel-nav-btn" id="tabSimulador" onclick="switchPanelTab('simulador', this)">🎯 Simulador de Fondeo</button>
       <button class="panel-nav-btn" id="tabInversiones" onclick="switchPanelTab('inversiones', this)">💰 Mis Inversiones</button>
       <button class="panel-nav-btn" id="tabAfiliados" onclick="switchPanelTab('afiliados', this)">🤝 Panel del Afiliado</button>
       <div class="panel-nav-dropdown" id="navComunidad">
@@ -1850,11 +1849,6 @@
       <!-- Sección: Monitor de Cuentas -->
       <div class="panel-section" id="sec-cuentas">
         <div id="cuentasContainer"></div>
-      </div>
-
-      <!-- Sección: Simulador de Fondeo -->
-      <div class="panel-section" id="sec-simulador">
-        <div id="simuladorContainer"></div>
       </div>
 
       <!-- Sección: Mis Inversiones -->
@@ -2323,7 +2317,6 @@
     if (sec === 'fondeos') cargarFondeos();
     if (sec === 'cuentas') cargarCuentas(); else detenerRefrescoCuentas();
     if (sec === 'inversiones') cargarInversiones();
-    if (sec === 'simulador') cargarSimulador();
     if (sec === 'afiliados') cargarAfiliados();
     if (sec === 'comunidad') cargarComunidad();
     if (sec === 'operativagrabada') cargarOperativaGrabada();
@@ -2338,7 +2331,7 @@
      RUTAS (URL con #hash)
      #landing · #login · #registro · #panel/<seccion>
   ══════════════════════ */
-  const SECCIONES_RUTEABLES = ['herramientas','historial','tienda','recursos','journal','fondeos','cuentas','simulador','inversiones','afiliados','comunidad','operativagrabada','postmercado','mensajes','admin'];
+  const SECCIONES_RUTEABLES = ['herramientas','historial','tienda','recursos','journal','fondeos','cuentas','inversiones','afiliados','comunidad','operativagrabada','postmercado','mensajes','admin'];
   let _rutaDesdeHash = false;
 
   function actualizarHash(ruta) {
@@ -4390,7 +4383,7 @@
     _comisiones = {};
     if (rCom.ok && Array.isArray(rCom.data)) rCom.data.forEach(c => { _comisiones[c.instrumento] = Number(c.comision_por_contrato); });
 
-    _todasLasOps = sinSim(r.data).filter(o => o.pnl !== null);
+    _todasLasOps = r.data.filter(o => o.pnl !== null);
     _opsFiltradas = _todasLasOps;
     const ops = _todasLasOps;
 
@@ -4792,7 +4785,6 @@
     if (silencioso && _cuentaEditando) return;
     if (_cuentaDetalle) return;
     let filas = Array.isArray(r.data) ? r.data : [];
-    filas = filas.filter(c => !simEsCuentaSim(c.cuenta));
     await cargarOpsSimuladas(filas);
     filas = cuentasAplicarSimulacion(filas);
     if (silencioso && _cuentaEditando) return;
@@ -5362,6 +5354,20 @@
         <div>
           <h2 style="font-family:'Bebas Neue',sans-serif;font-size:28px;letter-spacing:2px;margin-bottom:4px">MONITOR DE CUENTAS</h2>
           <p style="font-size:13px;color:var(--gris)">Estado de tus cuentas, enviado desde NinjaTrader cada 30 segundos.</p>
+          <details ${_cuentasAyudaAbierta ? 'open' : ''} ontoggle="cuentasAyudaToggle(this)" style="margin-top:10px;max-width:640px">
+            <summary style="cursor:pointer;font-size:13px;font-weight:600;color:#64B5F6;list-style:none">💡 Cómo simular una evaluación con el Market Replay (backtest)</summary>
+            <div style="margin-top:10px;padding:14px 16px;background:var(--negro-card);border:1px solid var(--negro-border);border-radius:12px;font-size:13px;line-height:1.6;color:var(--gris)">
+              <p style="margin-bottom:8px">Con el Market Replay, NinjaTrader reinicia la cuenta de playback en su saldo inicial cada vez que cambia el día, y así no se puede simular una evaluación. Para eso sirve el modo <strong style="color:var(--blanco)">cuenta de backtest</strong>: el saldo se calcula desde las operaciones de tu journal, que no se pierden.</p>
+              <ol style="margin:0 0 8px 18px;padding:0">
+                <li>En el add-on, monitoreá tu cuenta de playback (por ejemplo Playback101).</li>
+                <li>Acá, tocá el <strong style="color:var(--blanco)">⚙</strong> de esa cuenta y tildá <em>"Cuenta de backtest"</em>.</li>
+                <li>Cargá el <strong style="color:var(--blanco)">saldo inicial</strong>, el <strong style="color:var(--blanco)">tipo de drawdown</strong> (EOD o intradía) y el <strong style="color:var(--blanco)">drawdown máximo</strong> de la evaluación que querés simular. Si querés una meta, cargá el <strong style="color:var(--blanco)">objetivo de ganancia</strong> (lo que querés ganar, no el saldo final).</li>
+                <li>Operá en el playback. La tarjeta muestra el saldo acumulado, el saldo mínimo estimado, el margen de drawdown y la barra del objetivo.</li>
+                <li>Para empezar otra simulación: <strong style="color:var(--blanco)">Ver cuenta → ↺ Reiniciar simulación</strong>. Esto borra de tu journal las operaciones de esa cuenta.</li>
+              </ol>
+              <p style="font-size:12px;margin:0">Aclaraciones: los días se toman según la fecha en que se registró cada operación (no la fecha simulada del replay), y el pico intradía solo cuenta operaciones cerradas.</p>
+            </div>
+          </details>
         </div>
         <button onclick="cargarCuentas()" style="background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:10px 18px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600">↻ Actualizar</button>
       </div>`;
@@ -5462,336 +5468,6 @@
     };
 
     cont.innerHTML = header + resumen + cuentasPanelHoy(cuentas, opsHoy || []) + grupo('evaluacion', 'Evaluaciones') + grupo('funded', 'Funded');
-  }
-
-  /* ══════════════════════
-     SIMULADOR DE FONDEO — plantillas de reglas (tabla sim_plantillas)
-  ══════════════════════ */
-  let _simPlantillas = [];
-  const SIM_DD = { estatico: 'Estático', eod: 'EOD (al cierre)', intradia: 'Intradía' };
-  const SIM_INPUT = "width:100%;background:#0D0D0D;border:1px solid #1E1E1E;color:var(--blanco);padding:8px 12px;border-radius:8px;font-size:13px;font-family:'DM Sans',sans-serif;box-sizing:border-box";
-  const SIM_BTN = "background:transparent;color:var(--blanco);border:1px solid var(--negro-border);padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600";
-
-  async function cargarSimulador() {
-    const cont = document.getElementById('simuladorContainer');
-    if (!cont || !sesiónActual) return;
-    cont.innerHTML = '<div style="text-align:center;padding:40px;color:var(--gris)"><span class="spinner"></span> Cargando simulador...</div>';
-    const r = await sbFetch('/rest/v1/sim_plantillas?select=*&user_id=eq.' + sesiónActual.user.id + '&order=nombre.asc', {}, sesiónActual.access_token);
-    if (!r.ok) {
-      cont.innerHTML = '<div style="text-align:center;padding:40px;color:#E57373">No se pudieron cargar las plantillas. Probá de nuevo en unos segundos.</div>';
-      return;
-    }
-    _simPlantillas = Array.isArray(r.data) ? r.data : [];
-    simRender();
-  }
-
-  function simRender() {
-    const tarjetas = _simPlantillas.map(p => `
-      <div style="background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:18px 20px">
-        <div style="font-weight:700;font-size:15px;margin-bottom:10px">${esc(p.nombre)}</div>
-        ${[
-          ['Tamaño de cuenta', cuentasMonto(p.tamano)],
-          ['Objetivo', cuentasMonto(p.objetivo)],
-          ['Tipo de drawdown', SIM_DD[p.dd_tipo]],
-          ['Drawdown máximo', cuentasMonto(p.dd_maximo)],
-          ['Pérdida diaria', p.perdida_diaria === null ? 'No tiene' : cuentasMonto(p.perdida_diaria) + (p.perdida_diaria_accion === 'quema' ? ' · quema la cuenta' : ' · bloquea el día')],
-          ['Consistencia', p.consistencia_pct === null ? 'No tiene' : Number(p.consistencia_pct) + '%']
-        ].map(([l, v]) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:13px"><span style="color:var(--gris)">${l}</span><span style="font-weight:600;text-align:right">${v}</span></div>`).join('')}
-        <div style="display:flex;gap:8px;margin-top:12px">
-          <button style="${SIM_BTN}" onclick="simFormulario('${esc(p.id)}')">Editar</button>
-          <button style="${SIM_BTN};color:#E57373" onclick="simBorrar('${esc(p.id)}')">Borrar</button>
-        </div>
-      </div>`).join('');
-
-    document.getElementById('simuladorContainer').innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px">
-        <div>
-          <h2 style="font-family:'Bebas Neue',sans-serif;font-size:28px;letter-spacing:2px;margin-bottom:4px">SIMULADOR DE FONDEO</h2>
-          <p style="font-size:13px;color:var(--gris)">Guardá las reglas de cada empresa como plantilla.</p>
-        </div>
-        <button onclick="simFormulario()" style="${SIM_BTN};background:var(--rojo);border:none">+ Nueva plantilla</button>
-      </div>
-      <div id="simForm"></div>
-      <div id="simSims" style="margin-bottom:28px"></div>
-      <h3 style="font-size:15px;margin-bottom:12px">Plantillas</h3>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px">
-        ${tarjetas || '<div style="color:var(--gris);font-size:13px">Todavía no tenés plantillas.</div>'}
-      </div>`;
-    simCargarSims();
-  }
-
-  function simFormulario(id) {
-    const p = _simPlantillas.find(x => x.id === id) || {};
-    const val = v => (v === null || v === undefined) ? '' : Number(v);
-    const campo = (label, html) => `<div><label style="font-size:11px;color:var(--gris);display:block;margin-bottom:4px">${label}</label>${html}</div>`;
-    const num = (idc, v, ej) => `<input id="${idc}" type="text" inputmode="decimal" value="${val(v)}" placeholder="${ej}" style="${SIM_INPUT}">`;
-    const opciones = (obj, sel) => Object.entries(obj).map(([k, t]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${t}</option>`).join('');
-    const box = document.getElementById('simForm');
-    box.innerHTML = `
-      <div style="background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:20px;margin-bottom:20px">
-        <div style="font-weight:700;margin-bottom:14px">${p.id ? 'Editar plantilla' : 'Nueva plantilla'}</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">
-          ${campo('Nombre', `<input id="simNombre" type="text" maxlength="60" value="${esc(p.nombre || '')}" placeholder="Ej: Lucid 50K Flex" style="${SIM_INPUT}">`)}
-          ${campo('Tamaño de cuenta ($)', num('simTamano', p.tamano, 'Ej: 50000'))}
-          ${campo('Objetivo de ganancia ($)', num('simObjetivo', p.objetivo, 'Ej: 3000'))}
-          ${campo('Tipo de drawdown', `<select id="simDdTipo" style="${SIM_INPUT}">${opciones(SIM_DD, p.dd_tipo || 'eod')}</select>`)}
-          ${campo('Drawdown máximo ($)', num('simDd', p.dd_maximo, 'Ej: 2000'))}
-          ${campo('Tope del saldo mínimo ($, opcional)', num('simTope', p.dd_tope, 'Ej: 50100'))}
-          ${campo('Pérdida diaria ($, opcional)', num('simDiaria', p.perdida_diaria, 'Vacío = no tiene'))}
-          ${campo('Al tocar la pérdida diaria', `<select id="simAccion" style="${SIM_INPUT}">${opciones({ bloquea_dia: 'Bloquea el día', quema: 'Quema la cuenta' }, p.perdida_diaria_accion || 'bloquea_dia')}</select>`)}
-          ${campo('Consistencia (%, opcional)', num('simCons', p.consistencia_pct, 'Ej: 40'))}
-        </div>
-        <div id="simMsg" style="font-size:12px;color:#E57373;min-height:16px;margin:10px 0"></div>
-        <div style="display:flex;gap:8px">
-          <button id="simGuardarBtn" onclick="simGuardar('${p.id ? esc(p.id) : ''}')" style="${SIM_BTN};background:var(--rojo);border:none">Guardar</button>
-          <button onclick="document.getElementById('simForm').innerHTML=''" style="${SIM_BTN}">Cancelar</button>
-        </div>
-      </div>`;
-    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
-
-  // Acepta "50000", "50.000" o "1.500,50". Vacío = null; texto inválido = NaN
-  function simNumero(id) {
-    let t = document.getElementById(id).value.replace(/[$\s]/g, '');
-    if (t === '') return null;
-    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g, '');
-    return Number(t.replace(',', '.'));
-  }
-
-  async function simGuardar(id) {
-    const msg = document.getElementById('simMsg');
-    const d = {
-      nombre: document.getElementById('simNombre').value.trim(),
-      tamano: simNumero('simTamano'),
-      objetivo: simNumero('simObjetivo'),
-      dd_tipo: document.getElementById('simDdTipo').value,
-      dd_maximo: simNumero('simDd'),
-      dd_tope: simNumero('simTope'),
-      perdida_diaria: simNumero('simDiaria'),
-      consistencia_pct: simNumero('simCons')
-    };
-    d.perdida_diaria_accion = d.perdida_diaria === null ? null : document.getElementById('simAccion').value;
-    const positivo = v => Number.isFinite(v) && v > 0;
-    const opcional = v => v === null || positivo(v);
-    if (!d.nombre) { msg.textContent = 'Poné un nombre.'; return; }
-    if (![d.tamano, d.objetivo, d.dd_maximo].every(positivo)) { msg.textContent = 'Completá tamaño, objetivo y drawdown máximo con números mayores a 0.'; return; }
-    if (![d.dd_tope, d.perdida_diaria, d.consistencia_pct].every(opcional) || d.consistencia_pct > 100) { msg.textContent = 'Revisá los campos opcionales (la consistencia va de 1 a 100).'; return; }
-    const btn = document.getElementById('simGuardarBtn');
-    btn.disabled = true;
-    const url = '/rest/v1/sim_plantillas' + (id ? '?id=eq.' + encodeURIComponent(id) : '');
-    const r = await sbFetch(url, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(d) }, sesiónActual.access_token);
-    if (!r.ok) { btn.disabled = false; msg.textContent = 'No se pudo guardar. Probá de nuevo.'; return; }
-    cargarSimulador();
-  }
-
-  async function simBorrar(id) {
-    const p = _simPlantillas.find(x => x.id === id);
-    if (!p || !confirm('¿Borrar la plantilla "' + p.nombre + '"?')) return;
-    const r = await sbFetch('/rest/v1/sim_plantillas?id=eq.' + encodeURIComponent(id), { method: 'DELETE' }, sesiónActual.access_token);
-    if (!r.ok) { alert('No se pudo borrar. Probá de nuevo.'); return; }
-    cargarSimulador();
-  }
-
-  /* ── Simulaciones (tabla simulaciones) ── */
-  let _simTimer = null;
-  function simEsCuentaSim(nombre) { return /^(playback|sim)/i.test(String(nombre || '')); }
-  function sinSim(ops) { return ops.filter(o => !simEsCuentaSim(o.cuenta)); }
-  const simCard = 'background:var(--negro-card);border:1px solid var(--negro-border);border-radius:16px;padding:18px 20px';
-
-  // Recorre los trades en orden y corta en el primer resultado definitivo
-  function simCalcular(reglas, ops) {
-    const base = Number(reglas.tamano), dd = Number(reglas.dd_maximo);
-    const tope = reglas.dd_tope === null ? Infinity : Number(reglas.dd_tope);
-    const diaria = reglas.perdida_diaria === null ? null : Number(reglas.perdida_diaria);
-    const cons = reglas.consistencia_pct === null ? null : Number(reglas.consistencia_pct) / 100;
-    let saldo = base, pico = base, dia = null, dias = {}, mejor = 0, necesario = Number(reglas.objetivo), estado = 'en_curso', motivo = '';
-    const piso = () => reglas.dd_tipo === 'estatico' ? base - dd : Math.min(tope, pico - dd);
-    for (const o of ops) {
-      const k = cuentasSesionKey(new Date(o.fecha));
-      if (reglas.dd_tipo === 'eod' && dia !== null && k !== dia) pico = Math.max(pico, saldo);
-      dia = k;
-      const n = pnlNeto(o);
-      saldo += n;
-      dias[k] = (dias[k] || 0) + n;
-      mejor = Math.max(0, ...Object.values(dias));
-      necesario = Math.max(Number(reglas.objetivo), cons ? mejor / cons : 0);
-      if (saldo <= piso()) { estado = 'quemada'; motivo = 'Tocó el saldo mínimo'; break; }
-      if (diaria !== null && dias[k] <= -diaria && reglas.perdida_diaria_accion === 'quema') { estado = 'quemada'; motivo = 'Tocó la pérdida diaria'; break; }
-      if (reglas.dd_tipo === 'intradia') pico = Math.max(pico, saldo);
-      if (saldo - base >= necesario - 0.005) { estado = 'aprobada'; break; }
-    }
-    const hoyKey = cuentasSesionKey(new Date());
-    if (reglas.dd_tipo === 'eod' && dia !== null && dia < hoyKey) pico = Math.max(pico, saldo);
-    const hoy = dias[hoyKey] || 0;
-    return { saldo, piso: piso(), hoy, mejor, necesario, estado, motivo, ganancia: saldo - base,
-      bloqueada: diaria !== null && hoy <= -diaria && reglas.perdida_diaria_accion !== 'quema' };
-  }
-
-  async function simCargarSims() {
-    const box = document.getElementById('simSims');
-    if (!box) return;
-    const uid = sesiónActual.user.id, tk = sesiónActual.access_token;
-    const r = await sbFetch('/rest/v1/simulaciones?select=*&user_id=eq.' + uid + '&order=iniciada_en.desc', {}, tk);
-    if (!r.ok || !Array.isArray(r.data)) { box.innerHTML = '<div style="color:#E57373;font-size:13px">No se pudieron cargar las simulaciones.</div>'; return; }
-    _simLista = r.data;
-    await cargarOpsHoy(false); // trae también las comisiones
-    const tarjetas = [];
-    for (const sim of r.data.filter(x => x.estado === 'en_curso')) {
-      const ro = await sbFetch('/rest/v1/operaciones_journal?select=pnl,fecha,cantidad,instrumento&user_id=eq.' + uid
-        + '&cuenta=eq.' + encodeURIComponent(sim.cuenta) + '&fecha=gte.' + encodeURIComponent(sim.iniciada_en) + '&order=fecha.asc&limit=1000', {}, tk);
-      if (!ro.ok || !Array.isArray(ro.data)) { tarjetas.push(`<div style="${simCard};color:#E57373">${esc(sim.cuenta)}: no se pudieron leer los trades.</div>`); continue; }
-      const c = simCalcular(sim.reglas, ro.data.filter(o => o.pnl !== null));
-      if (c.estado !== 'en_curso') {
-        const ok = await simCerrar(sim.id, c.estado);
-        if (ok) { sim.estado = c.estado; }
-      }
-      const fila = (l, v, color) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:13px"><span style="color:var(--gris)">${l}</span><span style="font-weight:600;color:${color || 'var(--blanco)'}">${v}</span></div>`;
-      const pct = Math.max(0, Math.min(100, c.ganancia / c.necesario * 100));
-      const aviso = c.estado === 'aprobada' ? 'Aprobada' : c.estado === 'quemada' ? 'Quemada: ' + c.motivo.toLowerCase() : c.bloqueada ? 'Día bloqueado por pérdida diaria' : '';
-      tarjetas.push(`<div style="${simCard}">
-        <div style="font-weight:700;font-size:15px">${esc(sim.cuenta)}</div>
-        <div style="font-size:12px;color:var(--gris)">${esc(sim.reglas.nombre)}</div>
-        ${aviso ? `<div style="font-size:13px;font-weight:700;margin-top:8px;color:${c.estado === 'aprobada' ? 'var(--verde)' : '#E57373'}">${aviso}</div>` : ''}
-        <div style="font-family:'Bebas Neue',sans-serif;font-size:30px;margin:8px 0">${cuentasMonto(c.saldo)}</div>
-        ${fila('Resultado de hoy', cuentasMonto(c.hoy, true), cuentasColor(c.hoy))}
-        ${fila('Saldo mínimo', cuentasMonto(c.piso))}
-        ${fila('Margen disponible', cuentasMonto(c.saldo - c.piso))}
-        ${sim.reglas.consistencia_pct === null ? '' : fila('Mejor día (consistencia ' + Number(sim.reglas.consistencia_pct) + '%)', cuentasMonto(c.mejor))}
-        ${fila('Progreso', cuentasMonto(c.ganancia, true) + ' de ' + cuentasMonto(c.necesario))}
-        <div style="height:6px;background:var(--negro-border);border-radius:3px;margin:6px 0 12px"><div style="height:6px;width:${pct}%;background:var(--verde);border-radius:3px"></div></div>
-        <button style="${SIM_BTN}" onclick="simVer('${esc(sim.id)}')">Ver cuenta</button>
-        ${sim.estado === 'en_curso' ? `<button style="${SIM_BTN}" onclick="simCancelar('${esc(sim.id)}')">Cancelar simulación</button>` : ''}
-      </div>`);
-    }
-    const cerradas = r.data.filter(x => x.estado === 'aprobada' || x.estado === 'quemada');
-    const aprobadas = cerradas.filter(x => x.estado === 'aprobada').length;
-    const historial = cerradas.map(x => `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--negro-border);font-size:13px">
-        <span>${esc(x.cuenta)}, ${esc(x.reglas.nombre)}</span>
-        <span style="color:${x.estado === 'aprobada' ? 'var(--verde)' : '#E57373'}">${x.estado === 'aprobada' ? 'Aprobada' : 'Quemada'} <span style="color:var(--gris)">(inicio ${new Date(x.iniciada_en).toLocaleDateString('es-AR')})</span></span>
-        <button style="${SIM_BTN};padding:4px 10px" onclick="simVer('${esc(x.id)}')">Ver cuenta</button>
-      </div>`).join('');
-    box.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px">
-        <h3 style="font-size:15px">En curso</h3>
-        <button style="${SIM_BTN};background:var(--rojo);border:none" onclick="simNueva()">Nueva simulación</button>
-      </div>
-      <p style="font-size:12px;color:var(--gris);margin-bottom:12px">Iniciá el monitoreo en el add-on, tocá Nueva simulación y operá. Solo cuentan los trades registrados desde ese momento.</p>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px">${tarjetas.join('') || '<div style="color:var(--gris);font-size:13px">No tenés simulaciones en curso.</div>'}</div>
-      ${historial ? `<h3 style="font-size:15px;margin:24px 0 4px">Historial</h3><div style="font-size:12px;color:var(--gris)">${aprobadas} de ${cerradas.length} aprobadas (${Math.round(aprobadas / cerradas.length * 100)}%)</div>${historial}` : ''}`;
-    if (!_simTimer) _simTimer = setInterval(() => {
-      const sec = document.getElementById('sec-simulador');
-      if (sec && sec.classList.contains('activa')) simCargarSims();
-      else { clearInterval(_simTimer); _simTimer = null; }
-    }, 15000);
-  }
-
-  async function simCerrar(id, estado) {
-    const r = await sbFetch('/rest/v1/simulaciones?id=eq.' + encodeURIComponent(id),
-      { method: 'PATCH', body: JSON.stringify({ estado, finalizada_en: new Date().toISOString() }) }, sesiónActual.access_token);
-    return r.ok;
-  }
-
-  async function simCancelar(id) {
-    if (!confirm('¿Cancelar esta simulación? No va a contar en el historial.')) return;
-    if (!(await simCerrar(id, 'cancelada'))) { alert('No se pudo cancelar. Probá de nuevo.'); return; }
-    simCargarSims();
-  }
-
-  async function simNueva() {
-    const box = document.getElementById('simForm');
-    const r = await sbFetch('/rest/v1/cuentas_estado?select=cuenta,actualizado_en&user_id=eq.' + sesiónActual.user.id + '&order=cuenta.asc', {}, sesiónActual.access_token);
-    const vivas = (r.ok && Array.isArray(r.data) ? r.data : []).filter(c => simEsCuentaSim(c.cuenta) && Date.now() - new Date(c.actualizado_en).getTime() < CUENTAS_VIVO_SEG * 1000);
-    const falta = !r.ok ? 'No se pudieron leer las cuentas. Probá de nuevo.'
-      : !vivas.length ? 'El add-on no está detectando cuentas Playback ni Sim. Iniciá el monitoreo y volvé a tocar Nueva simulación.'
-      : !_simPlantillas.length ? 'Primero creá una plantilla.' : '';
-    box.innerHTML = `<div style="${simCard};margin-bottom:20px">${falta ? `<div style="font-size:13px">${falta}</div>` : `
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:12px">
-        <label style="font-size:12px;color:var(--gris)">Cuenta<select id="simCuenta" style="${SIM_INPUT}">${vivas.map(c => `<option>${esc(c.cuenta)}</option>`).join('')}</select></label>
-        <label style="font-size:12px;color:var(--gris)">Plantilla<select id="simPlantilla" style="${SIM_INPUT}">${_simPlantillas.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('')}</select></label>
-      </div>
-      <div id="simNuevaMsg" style="font-size:12px;color:#E57373;min-height:16px;margin-bottom:8px"></div>
-      <button style="${SIM_BTN};background:var(--rojo);border:none" onclick="simIniciar()">Iniciar simulación</button>`}
-      <button style="${SIM_BTN}" onclick="document.getElementById('simForm').innerHTML=''">Cerrar</button></div>`;
-  }
-
-  async function simIniciar() {
-    const p = _simPlantillas.find(x => x.id === document.getElementById('simPlantilla').value);
-    if (!p) return;
-    const { id, user_id, creado_en, ...reglas } = p;
-    const r = await sbFetch('/rest/v1/simulaciones', { method: 'POST', body: JSON.stringify({ cuenta: document.getElementById('simCuenta').value, reglas }) }, sesiónActual.access_token);
-    if (!r.ok) { document.getElementById('simNuevaMsg').textContent = 'No se pudo iniciar. Si esa cuenta ya tiene una simulación en curso, cancelala primero.'; return; }
-    document.getElementById('simForm').innerHTML = '';
-    simCargarSims();
-  }
-
-  /* ── Detalle de una simulación ── */
-  let _simLista = [];
-
-  async function simVer(id) {
-    const cont = document.getElementById('simuladorContainer');
-    const sim = _simLista.find(x => x.id === id);
-    if (!sim) return;
-    destruirChartsDetalle();
-    document.getElementById('cuentasContainer').innerHTML = ''; // evita gráficos con el mismo id
-    cont.innerHTML = '<div style="text-align:center;padding:40px;color:var(--gris)"><span class="spinner"></span> Cargando cuenta...</div>';
-    await cargarOpsHoy(true);
-    const r = await sbFetch('/rest/v1/operaciones_journal?select=*&user_id=eq.' + sesiónActual.user.id + '&cuenta=eq.' + encodeURIComponent(sim.cuenta) + '&order=fecha.desc&limit=1000', {}, sesiónActual.access_token);
-    const volver = `<button style="${SIM_BTN}" onclick="destruirChartsDetalle();cargarSimulador()">Volver al simulador</button>`;
-    if (!r.ok || !Array.isArray(r.data)) { cont.innerHTML = volver + '<p style="color:#E57373;margin-top:16px">No se pudieron cargar las operaciones.</p>'; return; }
-
-    // Esta simulación va desde su inicio hasta el inicio de la siguiente en la misma cuenta
-    const desde = new Date(sim.iniciada_en).getTime();
-    const siguiente = _simLista.filter(x => x.cuenta === sim.cuenta && new Date(x.iniciada_en).getTime() > desde)
-      .map(x => x.iniciada_en).sort((a, b) => new Date(a) - new Date(b))[0];
-    const ops = r.data.filter(o => o.pnl !== null && new Date(o.fecha).getTime() >= desde && (!siguiente || new Date(o.fecha) < new Date(siguiente)));
-    const enCurso = sim.estado === 'en_curso';
-    const aBorrar = enCurso ? r.data.length : ops.length;
-    const card = simCard + ';margin-bottom:16px';
-    const celda = 'padding:8px 10px;font-size:13px;border-bottom:1px solid var(--negro-border);white-space:nowrap;text-align:left';
-    const filas = ops.slice(0, 50).map(o => {
-      const n = pnlNeto(o);
-      return `<tr>${[new Date(o.fecha).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }), o.instrumento || '—', o.direccion || '—', o.cantidad || 1, cuentasDuracion(o.duracion_segundos)]
-        .map(v => `<td style="${celda}">${esc(String(v))}</td>`).join('')}<td style="${celda};font-weight:600;color:${cuentasColor(n)}">${cuentasMonto(n, true)}</td></tr>`;
-    }).join('');
-
-    cont.innerHTML = `
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">${volver}
-        <button style="${SIM_BTN};color:#E57373;border-color:#E57373" onclick="simReiniciar('${esc(sim.id)}', ${aBorrar}, '${siguiente ? esc(siguiente) : ''}')">${enCurso ? 'Reiniciar simulación' : 'Borrar sus operaciones del journal'}</button>
-      </div>
-      <h2 style="font-family:'Bebas Neue',sans-serif;font-size:28px;letter-spacing:2px">${esc(sim.cuenta)}</h2>
-      <p style="font-size:13px;color:var(--gris);margin-bottom:16px">${esc(sim.reglas.nombre)}, iniciada el ${new Date(sim.iniciada_en).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })}</p>
-      ${ops.length === 0 ? `<div style="${card}">Todavía no hay operaciones en esta simulación.</div>` : `
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:16px">${_renderStatsCardsHTML(calcularStats(ops))}</div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
-        <div style="${card}"><div style="font-size:13px;margin-bottom:8px">Curva de ganancia</div><div style="position:relative;height:220px"><canvas id="detalleEquityCanvas"></canvas></div></div>
-        <div style="${card}"><div style="font-size:13px;margin-bottom:8px">Resultado por día</div><div style="position:relative;height:220px"><canvas id="detalleDiasCanvas"></canvas></div></div>
-      </div>
-      <div style="${card};overflow-x:auto"><table style="width:100%;border-collapse:collapse">
-        <thead><tr>${['Fecha', 'Instrumento', 'Dirección', 'Cant.', 'Duración', 'P&L neto'].map(t => `<th style="${celda};color:var(--gris)">${t}</th>`).join('')}</tr></thead>
-        <tbody>${filas}</tbody></table></div>`}`;
-    if (ops.length) setTimeout(() => dibujarDetalleCharts(ops), 30);
-  }
-
-  async function simReiniciar(id, n, hasta) {
-    const sim = _simLista.find(x => x.id === id);
-    if (!sim) return;
-    const enCurso = sim.estado === 'en_curso';
-    const aviso = (enCurso ? '¿Reiniciar la simulación de ' + sim.cuenta + '?\n\nSe van a borrar TODAS las operaciones de esta cuenta del journal (' + n + ').'
-      : '¿Borrar del journal las ' + n + ' operaciones de esta simulación de ' + sim.cuenta + '?') + '\nNo se puede deshacer.';
-    if (!confirm(aviso)) return;
-    let url = '/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id + '&cuenta=eq.' + encodeURIComponent(sim.cuenta);
-    if (!enCurso) url += '&fecha=gte.' + encodeURIComponent(sim.iniciada_en) + (hasta ? '&fecha=lt.' + encodeURIComponent(hasta) : '');
-    const r = await sbFetch(url, { method: 'DELETE', headers: { 'Prefer': 'return=representation' } }, sesiónActual.access_token);
-    const borradas = r.ok && Array.isArray(r.data) ? r.data.length : 0;
-    if (!r.ok || (n > 0 && borradas === 0)) { alert('No se pudieron borrar las operaciones. Probá de nuevo.'); return; }
-    if (enCurso) {
-      const p = await sbFetch('/rest/v1/simulaciones?id=eq.' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ iniciada_en: new Date().toISOString() }) }, sesiónActual.access_token);
-      if (!p.ok) alert('Se borraron las operaciones, pero no se pudo actualizar la fecha de inicio.');
-    }
-    _opsHoyTs = 0;
-    destruirChartsDetalle();
-    await cargarSimulador();
-    alert('Listo: se borraron ' + borradas + ' operaciones del journal.');
   }
 
   let _fondeosFiltrados = [];
@@ -8052,7 +7728,7 @@
 
     _comisiones = {};
     if (rCom.ok && Array.isArray(rCom.data)) rCom.data.forEach(c => { _comisiones[c.instrumento] = Number(c.comision_por_contrato); });
-    _todasLasOps = sinSim(r.data).filter(o => o.pnl !== null);
+    _todasLasOps = r.data.filter(o => o.pnl !== null);
     _opsFiltradas = _todasLasOps;
 
     // Si no se pudo verificar la licencia, queda bloqueado
@@ -9165,7 +8841,7 @@
     for (let off = 0; off < 50000; off += 1000) {
       const r = await sbFetch('/rest/v1/operaciones_journal?select=*&user_id=eq.' + uid + '&order=fecha.desc&limit=1000&offset=' + off, {}, tk);
       if (!r.ok || !Array.isArray(r.data)) return off === 0 ? null : todas;
-      todas.push(...sinSim(r.data));
+      todas.push(...r.data);
       if (r.data.length < 1000) break;
     }
     return todas;
@@ -9425,9 +9101,8 @@
   async function _mixiActualizar() {
     if (typeof sesiónActual === 'undefined' || !sesiónActual || !sesiónActual.user) return;
     const uid = sesiónActual.user.id, tk = sesiónActual.access_token;
-    const r = await sbFetch('/rest/v1/operaciones_journal?select=id,cuenta,pnl,fecha,es_breakeven&user_id=eq.' + uid + '&order=fecha.desc&limit=1000', {}, tk);
+    const r = await sbFetch('/rest/v1/operaciones_journal?select=id,pnl,fecha,es_breakeven&user_id=eq.' + uid + '&order=fecha.desc&limit=1000', {}, tk);
     if (!r.ok || !Array.isArray(r.data)) return;
-    r.data = sinSim(r.data);
     const firma = r.data.length + '|' + r.data.map(o => o.id + ':' + o.pnl + ':' + o.es_breakeven).join(',');
     if (firma === _mixiFirma && Date.now() - _mixiCargaTs < 300000) return;
     const prev = { d: _mixiD, s: _mixiSinOps, o: _mixiOpsPorClave, b: _mixiBtPorClave };
@@ -9799,12 +9474,11 @@
   ══════════════════════ */
 
   async function exportarHistorialJournal() {
-    let { data, error } = await sbFetch(
+    const { data, error } = await sbFetch(
       '/rest/v1/operaciones_journal?select=*&order=fecha.desc',
       { method: 'GET' },
       sesiónActual.access_token
     );
-    if (Array.isArray(data)) data = sinSim(data);
     if (error || !data || data.length === 0) {
       alert('No hay operaciones para exportar.');
       return;
@@ -10028,7 +9702,7 @@
     const cont = document.getElementById('journalContainer');
     cont.innerHTML = '<div style="text-align:center;padding:40px;color:var(--gris)"><span class="spinner"></span> Eliminando operaciones...</div>';
 
-    const r = await sbFetch('/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id + '&or=(cuenta.is.null,and(cuenta.not.ilike.playback*,cuenta.not.ilike.sim*))', { method: 'DELETE' }, sesiónActual.access_token);
+    const r = await sbFetch('/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id, { method: 'DELETE' }, sesiónActual.access_token);
     if (r.ok) {
       _todasLasOps = [];
       _opsFiltradas = [];
@@ -12033,7 +11707,7 @@
     const estrategias     = estRes.ok && Array.isArray(estRes.data) ? estRes.data : [];
     const reglasGenerales = rgRes.ok && Array.isArray(rgRes.data) && rgRes.data.length > 0 ? (rgRes.data[0].reglas || []) : [];
     const cuentasUnicas   = cuentasRes.ok && Array.isArray(cuentasRes.data)
-      ? [...new Set(sinSim(cuentasRes.data).map(o => o.cuenta).filter(Boolean))].sort()
+      ? [...new Set(cuentasRes.data.map(o => o.cuenta).filter(Boolean))].sort()
       : [];
     _editStrategias = estrategias;
 
@@ -12984,12 +12658,10 @@
     let url = `/rest/v1/operaciones_journal?user_id=eq.${userId}&select=fecha,pnl,instrumento,direccion,estrategia,cuenta,origen,cantidad,es_breakeven&order=fecha.desc`;
     if (pCuenta) url += `&cuenta=eq.${encodeURIComponent(pCuenta)}`;
     const r = await sbFetch(url, {}, sesiónActual.access_token);
-    if (r.ok && Array.isArray(r.data)) return { ok: true, data: sinSim(r.data).filter(o => o.origen !== 'manual') };
+    if (r.ok && Array.isArray(r.data)) return { ok: true, data: r.data.filter(o => o.origen !== 'manual') };
     let url2 = `/rest/v1/operaciones_journal?user_id=eq.${userId}&select=fecha,pnl,instrumento,direccion,estrategia,cuenta,cantidad,es_breakeven&order=fecha.desc`;
     if (pCuenta) url2 += `&cuenta=eq.${encodeURIComponent(pCuenta)}`;
-    const r2 = await sbFetch(url2, {}, sesiónActual.access_token);
-    if (r2.ok && Array.isArray(r2.data)) r2.data = sinSim(r2.data);
-    return r2;
+    return sbFetch(url2, {}, sesiónActual.access_token);
   }
 
   let _perfilCompletoUserId = null;
@@ -13105,7 +12777,7 @@
       {}, sesiónActual.access_token
     );
     const allOps = (rCuentasFallback.ok && Array.isArray(rCuentasFallback.data)) ? rCuentasFallback.data : [];
-    const cuentas = [...new Set(sinSim(allOps).map(o => o.cuenta).filter(Boolean))].sort();
+    const cuentas = [...new Set(allOps.map(o => o.cuenta).filter(Boolean))].sort();
 
     const p = _comPerfilPublico || {};
     const cuentaActual = p.cuenta_compartir || '';
@@ -13193,16 +12865,15 @@
     const msg = document.getElementById('configPerfilMsg');
 
     // Calcular stats del journal (filtradas por cuenta si se eligió una)
-    let opsUrl = '/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id + '&select=pnl,cuenta&origen=neq.manual';
+    let opsUrl = '/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id + '&select=pnl&origen=neq.manual';
     if (cuenta_compartir) opsUrl += '&cuenta=eq.' + encodeURIComponent(cuenta_compartir);
     const rOps = await sbFetch(opsUrl, {}, sesiónActual.access_token);
     // fallback sin filtro de origen si falla
     const rOpsFb = (!rOps.ok || !rOps.data?.length)
-      ? await sbFetch('/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id + '&select=pnl,cuenta' + (cuenta_compartir ? '&cuenta=eq.' + encodeURIComponent(cuenta_compartir) : ''), {}, sesiónActual.access_token)
+      ? await sbFetch('/rest/v1/operaciones_journal?user_id=eq.' + sesiónActual.user.id + '&select=pnl' + (cuenta_compartir ? '&cuenta=eq.' + encodeURIComponent(cuenta_compartir) : ''), {}, sesiónActual.access_token)
       : null;
-    let opsData = (rOps.ok && Array.isArray(rOps.data) && rOps.data.length > 0) ? rOps.data
+    const opsData = (rOps.ok && Array.isArray(rOps.data) && rOps.data.length > 0) ? rOps.data
                   : (rOpsFb?.ok && Array.isArray(rOpsFb.data)) ? rOpsFb.data : [];
-    opsData = sinSim(opsData);
 
     let winrate = null, pnl_promedio = null;
     if (opsData.length > 0) {
